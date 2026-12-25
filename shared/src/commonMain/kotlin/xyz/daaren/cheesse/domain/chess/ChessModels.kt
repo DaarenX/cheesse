@@ -71,8 +71,6 @@ sealed interface ChessGameResult {
         data object FiftyMoveRule : Draw
 
         data object InsufficientMaterial : Draw
-
-        data object Other : Draw
     }
 
     val isOver: Boolean

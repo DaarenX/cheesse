@@ -51,6 +51,5 @@ internal fun GameResult.toDomain(): ChessGameResult =
         is GameResult.Draw.ThreefoldRepetition -> ChessGameResult.Draw.ThreefoldRepetition
         is GameResult.Draw.FiftyMoveRule -> ChessGameResult.Draw.FiftyMoveRule
         is GameResult.Draw.InsufficientMaterial -> ChessGameResult.Draw.InsufficientMaterial
-        is GameResult.Draw -> ChessGameResult.Draw.Other
         is GameResult.Ongoing -> ChessGameResult.Ongoing
     }

@@ -2,8 +2,6 @@ package xyz.daaren.cheesse.domain.chess
 
 import xyz.daaren.cheesse.api.PlayerColor
 import xyz.daaren.chess.core.ChessGame
-import xyz.daaren.chess.core.exception.ChessCoreException
-import xyz.daaren.chess.core.game.GameUtils
 
 class DefaultChessEngineAdapter : ChessEngineAdapter {
     override fun activePlayerColor(fen: String): PlayerColor {
@@ -19,7 +17,7 @@ class DefaultChessEngineAdapter : ChessEngineAdapter {
         val gameResult = chessGame.getGameResult().toDomain()
         return when {
             gameResult.isOver -> ChessMoveResult.GameOver(gameResult)
-            !chessGame.tryUciMove(moveUci) -> ChessMoveResult.IllegalMove(moveUci)
+            !chessGame.makeUciMove(moveUci) -> ChessMoveResult.IllegalMove(moveUci)
             else -> ChessMoveResult.Success(history.withMove(moveUci), chessGame.getFen(), chessGame.getPgn())
         }
     }
@@ -37,35 +35,13 @@ class DefaultChessEngineAdapter : ChessEngineAdapter {
             piecePositions = pieces,
             legalMoves = legalMoves,
             turn = chessGame.getCurrentPlayer().toPlayerColor(),
-            capturedPieces = capturedPieces(pieces.map { it.first }),
+            capturedPieces = chessGame.getCapturedPieces().map { it.toDomain() },
             gameResult = gameResult,
             lastMove = chessGame.getMoveHistory().lastOrNull()?.toDomain(),
-            checkedKingSquare = chessGame.checkedKingSquare(pieces),
+            checkedKingSquare = chessGame.getCheckedKingSquare()?.toDomain(),
         )
     }
 
-    private fun ChessGame.checkedKingSquare(pieces: List<Pair<ChessPiece, ChessSquare>>): ChessSquare? {
-        val current = getCurrentPlayer()
-        if (!GameUtils.isKingInCheck(current, getBoard())) return null
-        val color = current.toPlayerColor()
-        return pieces.firstOrNull { (piece, _) -> piece.type == ChessPieceType.KING && piece.color == color }?.second
-    }
-
     // Loading only the latest FEN would drop the position history that repetition detection needs.
-    private fun replay(history: ChessGameHistory): ChessGame =
-        ChessGame().apply {
-            loadFen(history.startFen)
-            history.movesUci.forEach { moveUci ->
-                require(tryUciMove(moveUci)) { "Game history contains illegal move $moveUci" }
-            }
-        }
-
-    private fun ChessGame.tryUciMove(moveUci: String): Boolean =
-        try {
-            moveUci.length in 4..5 && makeUciMove(moveUci)
-        } catch (_: ChessCoreException) {
-            false
-        } catch (_: IllegalArgumentException) {
-            false
-        }
+    private fun replay(history: ChessGameHistory): ChessGame = ChessGame.fromHistory(history.startFen, history.movesUci)
 }

@@ -28,18 +28,38 @@ class CapturedMaterialTest {
         assertEquals(listOf(ChessPiece(ChessPieceType.KNIGHT, PlayerColor.WHITE)), capturedBy(PlayerColor.BLACK, captured))
     }
 
+    private val onBoard =
+        listOf(
+            ChessPiece(ChessPieceType.QUEEN, PlayerColor.WHITE),
+            ChessPiece(ChessPieceType.PAWN, PlayerColor.WHITE),
+            ChessPiece(ChessPieceType.PAWN, PlayerColor.WHITE),
+            ChessPiece(ChessPieceType.KNIGHT, PlayerColor.BLACK),
+        )
+
     @Test
     fun `material lead is the value difference for the leading side`() {
-        assertEquals(8, materialLead(PlayerColor.WHITE, captured))
+        assertEquals(8, materialLead(PlayerColor.WHITE, onBoard))
     }
 
     @Test
     fun `material lead is zero for the trailing side`() {
-        assertEquals(0, materialLead(PlayerColor.BLACK, captured))
+        assertEquals(0, materialLead(PlayerColor.BLACK, onBoard))
     }
 
     @Test
-    fun `material lead is zero without captures`() {
+    fun `material lead is zero with equal material`() {
         assertEquals(0, materialLead(PlayerColor.WHITE, emptyList()))
+    }
+
+    @Test
+    fun `material lead counts a promoted piece`() {
+        val promoted =
+            listOf(
+                ChessPiece(ChessPieceType.QUEEN, PlayerColor.WHITE),
+                ChessPiece(ChessPieceType.QUEEN, PlayerColor.WHITE),
+                ChessPiece(ChessPieceType.QUEEN, PlayerColor.BLACK),
+            )
+
+        assertEquals(9, materialLead(PlayerColor.WHITE, promoted))
     }
 }

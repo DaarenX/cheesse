@@ -19,12 +19,12 @@ fun capturedBy(
     captured: List<ChessPiece>,
 ): List<ChessPiece> = captured.filter { it.color != color }.sortedBy { it.type.materialValue() }
 
-/** How many material points [color] is ahead by, or 0 when not ahead. */
+/** How many material points [color] is ahead by on the board, or 0 when not ahead. */
 fun materialLead(
     color: PlayerColor,
-    captured: List<ChessPiece>,
+    piecesOnBoard: List<ChessPiece>,
 ): Int {
-    val gained = capturedBy(color, captured).sumOf { it.type.materialValue() }
-    val lost = captured.filter { it.color == color }.sumOf { it.type.materialValue() }
-    return (gained - lost).coerceAtLeast(0)
+    val (own, opponent) = piecesOnBoard.partition { it.color == color }
+    val lead = own.sumOf { it.type.materialValue() } - opponent.sumOf { it.type.materialValue() }
+    return lead.coerceAtLeast(0)
 }

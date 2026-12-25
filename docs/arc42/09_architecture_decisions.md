@@ -100,7 +100,7 @@ This section records significant architectural decisions (ADRs) made in Cheesse,
   - *Positive*: PGN now contains the whole game for games starting from the standard position.
   - *Positive*: Backwards-compatible protocol: older clients ignore the new fields, and newer clients fall back to the FEN when talking to an older server.
   - *Negative*: Each engine call replays the game (see R-05), and `ServerMessage.Move` grows with game length.
-  - *Negative*: Games already in progress at migration time only count repetitions from their position at migration; `chess-core`'s PGN generation assumes the standard start position.
+  - *Negative*: Games already in progress at migration time only count repetitions from their position at migration, and their PGN only includes moves played since then.
 
 ---
 

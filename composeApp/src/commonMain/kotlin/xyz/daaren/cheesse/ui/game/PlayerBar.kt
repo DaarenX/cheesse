@@ -51,7 +51,7 @@ fun playerBarState(
     isTurn = gameState.turn == color && !gameState.gameResult.isOver,
     isYou = youColor == color,
     captured = capturedBy(color, gameState.capturedPieces),
-    lead = materialLead(color, gameState.capturedPieces),
+    lead = materialLead(color, gameState.piecePositions.map { it.first }),
 )
 
 /** One side of the game: who it is, what they captured, and whether it's their move. */
