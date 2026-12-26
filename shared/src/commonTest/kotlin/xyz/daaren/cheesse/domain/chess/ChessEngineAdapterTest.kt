@@ -73,6 +73,35 @@ class ChessEngineAdapterTest {
     }
 
     @Test
+    fun `promoted pawn is not reported as captured`() {
+        val history =
+            ChessGameHistory(
+                startFen = "rnbqkb1r/ppppppPp/8/8/8/8/PPPPPP1P/RNBQKBNR w KQkq - 0 1",
+                movesUci = listOf("g7g8q"),
+            )
+
+        val captured = adapter.getBoardState(history).capturedPieces
+
+        assertTrue(captured.none { it.color == PlayerColor.WHITE })
+    }
+
+    @Test
+    fun `reports pieces missing from a start FEN without moves`() {
+        val history = ChessGameHistory(startFen = "rnbqkbnr/ppppppp1/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
+
+        val captured = adapter.getBoardState(history).capturedPieces
+
+        assertEquals(listOf(ChessPiece(ChessPieceType.PAWN, PlayerColor.BLACK)), captured)
+    }
+
+    @Test
+    fun `rejects non canonical move notation`() {
+        listOf("e2e4x", "e2e4 ", "e2e4Q").forEach { moveUci ->
+            assertIs<ChessMoveResult.IllegalMove>(adapter.applyMove(ChessGameHistory(), moveUci), moveUci)
+        }
+    }
+
+    @Test
     fun `detects checkmate result`() {
         val foolsMate = ChessGameHistory(movesUci = listOf("f2f3", "e7e5", "g2g4", "d8h4"))
         val boardState = adapter.getBoardState(foolsMate)

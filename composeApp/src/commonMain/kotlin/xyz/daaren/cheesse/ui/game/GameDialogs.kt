@@ -123,7 +123,7 @@ private fun ChessGameResult.reason(): String =
         ChessGameResult.Draw.ThreefoldRepetition -> "by threefold repetition"
         ChessGameResult.Draw.FiftyMoveRule -> "by the fifty-move rule"
         ChessGameResult.Draw.InsufficientMaterial -> "by insufficient material"
-        ChessGameResult.Draw.Other, ChessGameResult.Ongoing -> ""
+        ChessGameResult.Ongoing -> ""
     }
 
 fun PlayerColor.displayName(): String = name.lowercase().replaceFirstChar { it.uppercase() }

@@ -338,7 +338,7 @@ graph TD
 The `:shared` module provides the shared contracts, engine abstraction, and domain models between clients and backend:
 
 - **`xyz.daaren.cheesse.Constants`**: Defines global constants such as default `SERVER_PORT = 8080` and `DEFAULT_FEN`.
-- **`xyz.daaren.cheesse.domain.chess.ChessEngineAdapter`**: Multiplatform interface and implementation (`DefaultChessEngineAdapter`) encapsulating `chess-core` operations (`applyMove`, `activePlayerColor`, `getBoardState`). `applyMove` and `getBoardState` take a `ChessGameHistory` (start FEN + UCI moves) and replay it, so draw rules that depend on earlier positions (threefold repetition) are evaluated. Moves after the game has ended are rejected with `ChessMoveResult.GameOver`. `getBoardState` also reports the last move and, when the side to move is in check, its king's square (used for board highlights).
+- **`xyz.daaren.cheesse.domain.chess.ChessEngineAdapter`**: Multiplatform interface and implementation (`DefaultChessEngineAdapter`) encapsulating `chess-core` operations (`applyMove`, `activePlayerColor`, `getBoardState`). `applyMove` and `getBoardState` take a `ChessGameHistory` (start FEN + UCI moves) and replay it, so draw rules that depend on earlier positions (threefold repetition) are evaluated. Moves after the game has ended are rejected with `ChessMoveResult.GameOver`. `getBoardState` also reports captured pieces, the last move and, when the side to move is in check, its king's square (used for board highlights). These come directly from `chess-core`, so promotions and custom start positions are handled there.
 - **`xyz.daaren.cheesse.domain.chess.ChessModels`**: Clean domain types (`ChessPiece`, `ChessPieceType`, `ChessSquare`, `ChessMove`, `ChessGameResult`, `ChessBoardState`, `ChessMoveResult`) isolating presentation layers from third-party engine classes.
 - **`xyz.daaren.cheesse.api.GameRequests`**:
   - `CreateGameRequest`: Encapsulates host color preference (`WHITE`, `BLACK`, `RANDOM`).
@@ -998,7 +998,7 @@ This section records significant architectural decisions (ADRs) made in Cheesse,
   - *Positive*: PGN now contains the whole game for games starting from the standard position.
   - *Positive*: Backwards-compatible protocol: older clients ignore the new fields, and newer clients fall back to the FEN when talking to an older server.
   - *Negative*: Each engine call replays the game (see R-05), and `ServerMessage.Move` grows with game length.
-  - *Negative*: Games already in progress at migration time only count repetitions from their position at migration; `chess-core`'s PGN generation assumes the standard start position.
+  - *Negative*: Games already in progress at migration time only count repetitions from their position at migration, and their PGN only includes moves played since then.
 
 ---
 
@@ -1076,7 +1076,7 @@ This section outlines known technical risks, architectural trade-offs, and track
 |---|---|---|---|---|
 | **R-01** | **In-Memory Session Registry (Horizontal Scaling Limit)** | Medium | `GameSessionWebSocketHandler` keeps WebSocket sessions in an in-memory `ConcurrentHashMap<Long, MutableSet<WebSocketSession>>`. If the backend is scaled horizontally across multiple instances behind a load balancer, two players in the same game connected to different backend instances cannot exchange messages. | Introduce a Redis Pub/Sub or RabbitMQ messaging broker to distribute WebSocket broadcasts across multiple backend nodes. |
 | **R-02** | **Threefold Repetition Detection via FEN Alone** | Resolved | A FEN string does not capture earlier positions, so threefold repetition was never detected. | Resolved by ADR-007: games persist `start_fen` + `move_history` and the adapter replays the full history. Games started before the migration only count repetitions from the position they had at migration time. |
-| **R-05** | **Full History Replay per Move** | Low | Every `applyMove` / `getBoardState` call replays the entire game, so cost grows linearly with game length (chess-core regenerates legal moves per replayed move). Negligible for normal game lengths. | If profiling shows a problem, cache a live `ChessGame` per game session inside the adapter layer. |
+| **R-05** | **Full History Replay per Move** | Low | Every `applyMove` / `getBoardState` call replays the entire game, so cost grows linearly with game length. Measured on the desktop JVM, `applyMove` takes about 0.3 ms at ply 80 and 1.5 ms at ply 300. | If profiling shows a problem, cache a live `ChessGame` per game session inside the adapter layer. |
 | **R-03** | **Unbounded Database Growth from Abandoned Lobbies** | Medium | When users create games but never share the `joinToken`, or when players abandon games midway through, entries remain in the `games` table indefinitely. | Implement a background scheduled cleanup job (`@Scheduled`) to evict or archive inactive games older than 24 hours. |
 | **R-04** | **Reconnection & Network Flakiness** | Medium | If a mobile client loses cellular connection briefly, the WebSocket drops. Currently, the client must re-open the match manually. | Implement automatic client-side exponential backoff reconnection in `ChessServerService` with session resumption tokens. |
 
