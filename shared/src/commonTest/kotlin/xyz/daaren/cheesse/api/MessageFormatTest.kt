@@ -29,6 +29,14 @@ class MessageFormatTest {
         assertFormat("""{"type":"xyz.daaren.cheesse.api.ServerMessage.GameStart"}""", ServerMessage.GameStart)
     }
 
+    @Test
+    fun `player presence keeps its format`() {
+        assertFormat(
+            """{"type":"xyz.daaren.cheesse.api.ServerMessage.PlayerPresence","color":"WHITE","connected":false,"forfeitInMs":60000}""",
+            ServerMessage.PlayerPresence(PlayerColor.WHITE, connected = false, forfeitInMs = 60_000),
+        )
+    }
+
     private fun assertFormat(
         expected: String,
         message: ClientMessage,

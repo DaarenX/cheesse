@@ -1,6 +1,8 @@
 package xyz.daaren.cheesse.domain.game
 
 import org.springframework.stereotype.Service
+import xyz.daaren.cheesse.api.GameEndReason
+import xyz.daaren.cheesse.api.GameOutcome
 import xyz.daaren.cheesse.api.GameStatus
 import xyz.daaren.cheesse.api.PlayerColor
 import xyz.daaren.cheesse.domain.chess.ChessEngineAdapter
@@ -19,6 +21,19 @@ class GamePlayService(
     ): MoveExecutionResult =
         gameStore.update(player.gameId) { game -> game.evaluateMove(player.color, moveUci) }
             ?: MoveExecutionResult.GameNotFound
+
+    /** Ends the game because the player of [color] left it. Returns null if there is no running game to end. */
+    suspend fun abandon(
+        gameId: Long,
+        color: PlayerColor,
+    ): GameOutcome? = gameStore.update(gameId) { it.endEarly(GameOutcome(color.opposite(), GameEndReason.ABANDONMENT)) }
+
+    /** A result on the board comes first. Only games from before the status column existed can have one and still be active. */
+    private fun Game.endEarly(outcome: GameOutcome): GameChange<GameOutcome?> {
+        if (status != GameStatus.ACTIVE) return GameChange(null)
+        val actual = chessEngineAdapter.getBoardState(history).gameResult.toOutcome() ?: outcome
+        return GameChange(actual, finish(actual))
+    }
 
     private fun Game.evaluateMove(
         color: PlayerColor,

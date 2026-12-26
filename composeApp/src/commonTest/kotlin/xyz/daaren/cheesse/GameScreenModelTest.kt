@@ -8,14 +8,18 @@ import xyz.daaren.cheesse.api.PlayerColor
 import xyz.daaren.cheesse.data.ConnectionState
 import xyz.daaren.cheesse.data.GameSession
 import xyz.daaren.cheesse.data.GameSessionState
+import xyz.daaren.cheesse.data.OpponentPresence
 import xyz.daaren.cheesse.domain.chess.ChessSquare
 import xyz.daaren.cheesse.domain.chess.DefaultChessEngineAdapter
 import xyz.daaren.cheesse.ui.game.GameScreenModel
+import xyz.daaren.cheesse.ui.game.playerBarState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 class GameScreenModelTest {
     private class FakeGameSession(
@@ -116,6 +120,19 @@ class GameScreenModelTest {
                 .isEmpty(),
         )
         assertTrue(session.sentMoves.isEmpty())
+    }
+
+    @Test
+    fun `the presence of the opponent is part of the game state`() {
+        val session = FakeGameSession()
+        val gone = OpponentPresence(isConnected = false, forfeitAt = TimeSource.Monotonic.markNow() + 60.seconds)
+        session.state.value = GameSessionState(opponent = gone)
+
+        val state = GameScreenModel(session, DefaultChessEngineAdapter()).gameState.value
+
+        assertEquals(gone, state.opponent)
+        assertEquals(gone, playerBarState(PlayerColor.BLACK, state, youColor = PlayerColor.WHITE).absence)
+        assertNull(playerBarState(PlayerColor.WHITE, state, youColor = PlayerColor.WHITE).absence)
     }
 
     @Test

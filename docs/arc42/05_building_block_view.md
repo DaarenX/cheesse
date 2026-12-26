@@ -79,7 +79,7 @@ The `:shared` module provides the shared contracts, engine abstraction, and doma
 - **`xyz.daaren.cheesse.api.GameOutcome`**: `GameStatus` (`WAITING`, `ACTIVE`, `FINISHED`), `GameEndReason` and `GameOutcome(winner, reason)`, where no winner means a draw. `ChessGameResult.toOutcome()` maps results on the board to it; resignation, timeout and abandonment only exist as outcomes.
 - **`xyz.daaren.cheesse.api.GameMoveMessage`**:
   - `ClientMessage`: Sealed class for inbound frames (`Move(moveUci: String)`).
-  - `ServerMessage`: Sealed class for outbound frames (`Move(fen: String, startFen: String?, movesUci: List<String>)`, `Error(message: String)`, `GameStart`, and since protocol version 2 `Snapshot(startFen, movesUci, outcome)` and `GameEnded(outcome)`). `Unknown` stands in for types of newer servers.
+  - `ServerMessage`: Sealed class for outbound frames (`Move(fen: String, startFen: String?, movesUci: List<String>)`, `Error(message: String)`, `GameStart`, and since protocol version 2 `Snapshot(startFen, movesUci, outcome, …)`, `GameEnded(outcome)` and `PlayerPresence(color, connected, forfeitInMs)`). `Unknown` stands in for types of newer servers.
 
 ### 5.2.2 Whitebox `:server`
 
@@ -224,6 +224,10 @@ suspend fun executeMove(player: AuthenticatedParticipant, moveUci: String): Move
 | `GameConnection` | Participant, protocol version and outbound queue. Any thread may call `send` and `close`. Messages that the client's version does not know are dropped here. |
 | `GameConnectionRegistry` | The connections of every game, in memory (see R-01). Knows which colors are connected and broadcasts to a game. |
 | `GameSessionCoordinator` | Reacts to connects, messages and disconnects, and decides who is told what. |
+| `PlayerPresenceMonitor` | Announces when a player disappears or returns, and lets players who stay away lose by abandonment. |
+| `GameEndAnnouncer` | Broadcasts `GameEnded` and stops all timers of the game. |
+| `GameTimers` | Runs delayed actions under the lock of their game, in memory. |
+| `ConnectionHeartbeat` | Pings the client and closes the connection when it shows no sign of life. |
 | `GameLocks` | Handles the events of one game one after the other, so messages arrive in the order in which the changes were saved. |
 
 - On connect, the player receives a `Snapshot`. If both colors are connected, `GameStart` is broadcast. Two connections of the same player do not start a game.

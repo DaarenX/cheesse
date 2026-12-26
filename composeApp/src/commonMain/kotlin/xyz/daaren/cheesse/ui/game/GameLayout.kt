@@ -59,9 +59,8 @@ private fun PlayerBars(
     arrangement: Arrangement.Vertical,
     middle: @Composable () -> Unit,
 ) {
-    val top = if (state.rotation == PlayerColor.WHITE) PlayerColor.BLACK else PlayerColor.WHITE
     Column(modifier, verticalArrangement = arrangement) {
-        PlayerBar(playerBarState(top, state.gameState, state.youColor))
+        PlayerBar(playerBarState(state.rotation.opposite(), state.gameState, state.youColor))
         middle()
         PlayerBar(playerBarState(state.rotation, state.gameState, state.youColor))
     }

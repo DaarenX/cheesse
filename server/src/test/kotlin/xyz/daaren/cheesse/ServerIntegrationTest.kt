@@ -44,6 +44,15 @@ abstract class ServerIntegrationTest {
     /** [path] is everything after `/ws/game-session/`. */
     protected fun connect(path: String): TestSocket = TestSocket.open(port, path).also { sockets.add(it) }
 
+    /** Completes the handshake, but never reads, so it does not even answer pings. */
+    protected fun connectWithoutReading(
+        gameId: Long,
+        playerToken: String,
+    ): TestSocket {
+        val path = "$gameId?playerToken=$playerToken&protocolVersion=$PROTOCOL_VERSION"
+        return TestSocket.open(port, path, CollectingListener(isReading = false)).also { sockets.add(it) }
+    }
+
     /** Connects like a current client. A null [protocolVersion] behaves like a client from before versioning. */
     protected fun connect(
         gameId: Long,

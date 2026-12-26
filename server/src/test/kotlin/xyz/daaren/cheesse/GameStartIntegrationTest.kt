@@ -16,6 +16,7 @@ class GameStartIntegrationTest : ServerIntegrationTest() {
         val black = connect(game.id, game.black.playerToken)
 
         black.expect<ServerMessage.Snapshot>()
+        white.expect<ServerMessage.PlayerPresence>()
         listOf(white, black).forEach { it.expect<ServerMessage.GameStart>() }
     }
 
@@ -40,7 +41,7 @@ class GameStartIntegrationTest : ServerIntegrationTest() {
 
             sockets.forEach {
                 it.expect<ServerMessage.Snapshot>()
-                it.expect<ServerMessage.GameStart>()
+                it.await<ServerMessage.GameStart>()
                 it.expectNothing(millis = 50)
             }
         }

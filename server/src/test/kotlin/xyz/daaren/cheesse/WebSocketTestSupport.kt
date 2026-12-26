@@ -53,8 +53,8 @@ class TestSocket private constructor(
         fun open(
             port: Int,
             path: String,
+            listener: CollectingListener = CollectingListener(),
         ): TestSocket {
-            val listener = CollectingListener()
             val uri = URI.create("ws://localhost:$port/ws/game-session/$path")
             val webSocket = httpClient.newWebSocketBuilder().buildAsync(uri, listener).get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             return TestSocket(webSocket, listener)
@@ -77,10 +77,16 @@ data class ConnectedPlayers(
     }
 }
 
-class CollectingListener : WebSocket.Listener {
+class CollectingListener(
+    private val isReading: Boolean = true,
+) : WebSocket.Listener {
     val messages = LinkedBlockingQueue<String>()
     val closeCode = CompletableFuture<Int>()
     private val buffer = StringBuilder()
+
+    override fun onOpen(webSocket: WebSocket) {
+        if (isReading) webSocket.request(1)
+    }
 
     override fun onText(
         webSocket: WebSocket,

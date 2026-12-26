@@ -38,7 +38,7 @@ class GameConnectionTest {
             connection.close(CloseStatus.NORMAL)
             connection.send(ServerMessage.Error("too late"))
 
-            assertEquals(listOf<ServerMessage>(ServerMessage.GameStart), connection.outbound.toList())
+            assertEquals(listOf<OutboundFrame>(OutboundFrame.Message(ServerMessage.GameStart)), connection.outbound.toList())
             assertEquals(CloseStatus.BAD_DATA, connection.closeStatus)
         }
 }

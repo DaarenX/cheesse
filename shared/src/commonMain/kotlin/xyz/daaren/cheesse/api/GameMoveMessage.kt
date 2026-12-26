@@ -36,12 +36,28 @@ sealed class ServerMessage {
     @Serializable
     data object GameStart : ServerMessage()
 
-    /** Protocol version 2. The complete game, sent first to every connecting player. */
+    /**
+     * Protocol version 2. The complete game, sent first to every connecting player.
+     * [opponentConnected] is only set while the game is active, and [opponentForfeitInMs] while the opponent is about to lose.
+     */
     @Serializable
     data class Snapshot(
         val startFen: String,
         val movesUci: List<String>,
         val outcome: GameOutcome? = null,
+        val opponentConnected: Boolean? = null,
+        val opponentForfeitInMs: Long? = null,
+    ) : ServerMessage()
+
+    /**
+     * Protocol version 2. The last connection of a player closed, or the player connected again.
+     * A disconnected player loses after [forfeitInMs], unless the opponent is gone as well.
+     */
+    @Serializable
+    data class PlayerPresence(
+        val color: PlayerColor,
+        val connected: Boolean,
+        val forfeitInMs: Long? = null,
     ) : ServerMessage()
 
     /** Protocol version 2. Sent once when the game finishes, after the final [Move] if there was one. */

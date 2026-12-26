@@ -10,6 +10,7 @@ import xyz.daaren.cheesse.domain.chess.ChessEngineAdapter
 import xyz.daaren.cheesse.domain.chess.ChessGameHistory
 import xyz.daaren.cheesse.domain.chess.ChessMoveResult
 import xyz.daaren.cheesse.domain.chess.DefaultChessEngineAdapter
+import kotlin.time.TimeMark
 
 /** A game as the player sees it, independent of where it is played. */
 interface GameSession {
@@ -32,6 +33,13 @@ data class GameSessionState(
     /** False while an online game still waits for the opponent. */
     val isStarted: Boolean = true,
     val connection: ConnectionState = ConnectionState.Connected,
+    val opponent: OpponentPresence = OpponentPresence(),
+)
+
+/** A disconnected opponent loses at [forfeitAt], unless that is null. */
+data class OpponentPresence(
+    val isConnected: Boolean = true,
+    val forfeitAt: TimeMark? = null,
 )
 
 class OfflineGameSession(

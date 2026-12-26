@@ -34,4 +34,7 @@ data class JoinGameResponse(
 enum class PlayerColor {
     WHITE,
     BLACK,
+    ;
+
+    fun opposite(): PlayerColor = if (this == WHITE) BLACK else WHITE
 }

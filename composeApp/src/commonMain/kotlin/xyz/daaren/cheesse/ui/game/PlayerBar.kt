@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import xyz.daaren.cheesse.api.PlayerColor
+import xyz.daaren.cheesse.data.OpponentPresence
 import xyz.daaren.cheesse.domain.chess.ChessPiece
 import xyz.daaren.cheesse.domain.chess.ChessPieceType
 import xyz.daaren.cheesse.ui.components.PulsingDot
@@ -33,6 +34,7 @@ import xyz.daaren.cheesse.ui.game.board.PieceGlyph
 import xyz.daaren.cheesse.ui.theme.CheesseTheme
 import xyz.daaren.cheesse.ui.theme.Motion
 import xyz.daaren.cheesse.ui.theme.PillShape
+import kotlin.time.TimeMark
 
 data class PlayerBarState(
     val color: PlayerColor,
@@ -40,6 +42,8 @@ data class PlayerBarState(
     val isYou: Boolean,
     val captured: List<ChessPiece>,
     val lead: Int,
+    /** Set while this player is disconnected and the game still runs. */
+    val absence: OpponentPresence? = null,
 )
 
 fun playerBarState(
@@ -52,6 +56,7 @@ fun playerBarState(
     isYou = youColor == color,
     captured = capturedBy(color, gameState.capturedPieces),
     lead = materialLead(color, gameState.piecePositions.map { it.first }),
+    absence = gameState.opponent.takeIf { !it.isConnected && youColor == color.opposite() && gameState.outcome == null },
 )
 
 /** One side of the game: who it is, what they captured, and whether it's their move. */
@@ -77,7 +82,7 @@ fun PlayerBar(
         Avatar(state.color)
         Column(Modifier.weight(1f)) {
             NameRow(state)
-            CapturedStrip(state.captured, state.lead)
+            if (state.absence == null) CapturedStrip(state.captured, state.lead) else DisconnectedNotice(state.absence.forfeitAt)
         }
         AnimatedVisibility(state.isTurn, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
             TurnBadge()
@@ -136,5 +141,19 @@ private fun TurnBadge() {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         PulsingDot(MaterialTheme.colorScheme.primary)
         Text("to move", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Takes the place of the captured pieces, so the bar keeps its size on narrow screens. */
+@Composable
+private fun DisconnectedNotice(forfeitAt: TimeMark?) {
+    val remaining by rememberCountdown(forfeitAt)
+    Box(Modifier.height(20.dp), contentAlignment = Alignment.CenterStart) {
+        Text(
+            remaining?.let { "Disconnected · ${formatCountdown(it)}" } ?: "Disconnected",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.error,
+            maxLines = 1,
+        )
     }
 }

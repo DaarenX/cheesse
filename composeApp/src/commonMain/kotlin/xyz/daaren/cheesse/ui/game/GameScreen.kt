@@ -86,5 +86,3 @@ private fun RotateBoardButton(
         Icon(painterResource(Res.drawable.screen_rotation_alt), contentDescription = "Rotate board", Modifier.rotate(angle))
     }
 }
-
-private fun PlayerColor.opposite(): PlayerColor = if (this == PlayerColor.WHITE) PlayerColor.BLACK else PlayerColor.WHITE

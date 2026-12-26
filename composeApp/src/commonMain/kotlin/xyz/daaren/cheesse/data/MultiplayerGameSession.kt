@@ -12,12 +12,16 @@ import xyz.daaren.cheesse.api.ClientMessage
 import xyz.daaren.cheesse.api.PlayerColor
 import xyz.daaren.cheesse.api.ServerMessage
 import xyz.daaren.cheesse.domain.chess.ChessGameHistory
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /** An online game. Folds the messages of the server into [state], so that late observers miss nothing. */
 class MultiplayerGameSession(
     override val playerColor: PlayerColor,
     private val connection: GameSessionConnection,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val timeSource: TimeSource = TimeSource.Monotonic,
 ) : GameSession {
     private val _state = MutableStateFlow(GameSessionState(isStarted = false, connection = connection.state.value))
     override val state = _state.asStateFlow()
@@ -50,14 +54,21 @@ class MultiplayerGameSession(
             is ServerMessage.Move -> confirm(message.toHistory())
             is ServerMessage.Snapshot -> {
                 confirm(ChessGameHistory(message.startFen, message.movesUci))
-                _state.update { it.copy(outcome = message.outcome) }
+                _state.update { it.copy(outcome = message.outcome, opponent = message.opponentPresence()) }
             }
+            is ServerMessage.PlayerPresence -> if (message.color != playerColor) _state.update { it.copy(opponent = message.toPresence()) }
             is ServerMessage.GameEnded -> _state.update { it.copy(outcome = message.outcome) }
             ServerMessage.GameStart -> _state.update { it.copy(isStarted = true) }
             is ServerMessage.Error -> confirm(confirmedHistory)
             ServerMessage.Unknown -> Unit
         }
     }
+
+    private fun ServerMessage.Snapshot.opponentPresence() = OpponentPresence(opponentConnected ?: true, deadline(opponentForfeitInMs))
+
+    private fun ServerMessage.PlayerPresence.toPresence() = OpponentPresence(connected, deadline(forfeitInMs))
+
+    private fun deadline(inMs: Long?): TimeMark? = inMs?.let { timeSource.markNow() + it.milliseconds }
 
     /** Also takes back an own move that is not part of [history]. */
     private fun confirm(history: ChessGameHistory) {

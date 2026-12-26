@@ -201,13 +201,15 @@ graph LR
 - **URI**: `/ws/game-session/{id}?playerToken={playerToken}&protocolVersion=2`
 - **Versioning**: A missing `protocolVersion` means version 1. The server never sends version 2 message types to version 1 connections, and clients ignore types they do not know (ADR-010).
 - **Authentication**: Validated at connection handshake. The query parameter `playerToken` must match the stored UUID for either the white seat or black seat for `id`. If mismatched or missing, the server closes the session with status `1008 POLICY_VIOLATION`.
+- **Heartbeat**: The server pings every client every 20 seconds and closes connections that sent nothing, not even a pong, for 45 seconds.
 - **Client to Server Messages (`ClientMessage`)**:
   - `{"type": "xyz.daaren.cheesse.api.ClientMessage.Move", "moveUci": "e2e4"}`
 - **Server to Client Messages (`ServerMessage`)**:
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.GameStart"}`: Broadcast whenever a player connects and both colors are connected.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Move", "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1", "startFen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "movesUci": ["e2e4"]}`: Broadcast after a valid move, carrying the full move history.
-  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Snapshot", "startFen": "...", "movesUci": ["e2e4"], "outcome": null}` (version 2): The complete game, always the first message on a connection. Version 1 connections to a game with moves receive a `Move` with the full history instead.
+  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Snapshot", "startFen": "...", "movesUci": ["e2e4"], "outcome": null, "opponentConnected": true, "opponentForfeitInMs": null}` (version 2): The complete game, always the first message on a connection. `opponentConnected` is `null` unless the game is active. Version 1 connections to a game with moves receive a `Move` with the full history instead.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.GameEnded", "outcome": {"winner": "BLACK", "reason": "CHECKMATE"}}` (version 2): Broadcast when the game finishes, after the final `Move`. `winner` is `null` for a draw.
+  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.PlayerPresence", "color": "BLACK", "connected": false, "forfeitInMs": 60000}` (version 2): Broadcast in an active game when the last connection of a player closes, and with `"connected": true` when the player connects again.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Error", "message": "It is not your turn"}`: Unicast reply on illegal action (also `Illegal move: ...`, `Waiting for an opponent to join` and `Game is over: ...`).
 
 #### 3. Database Interface (R2DBC, Port 5432)
@@ -353,7 +355,7 @@ The `:shared` module provides the shared contracts, engine abstraction, and doma
 - **`xyz.daaren.cheesse.api.GameOutcome`**: `GameStatus` (`WAITING`, `ACTIVE`, `FINISHED`), `GameEndReason` and `GameOutcome(winner, reason)`, where no winner means a draw. `ChessGameResult.toOutcome()` maps results on the board to it; resignation, timeout and abandonment only exist as outcomes.
 - **`xyz.daaren.cheesse.api.GameMoveMessage`**:
   - `ClientMessage`: Sealed class for inbound frames (`Move(moveUci: String)`).
-  - `ServerMessage`: Sealed class for outbound frames (`Move(fen: String, startFen: String?, movesUci: List<String>)`, `Error(message: String)`, `GameStart`, and since protocol version 2 `Snapshot(startFen, movesUci, outcome)` and `GameEnded(outcome)`). `Unknown` stands in for types of newer servers.
+  - `ServerMessage`: Sealed class for outbound frames (`Move(fen: String, startFen: String?, movesUci: List<String>)`, `Error(message: String)`, `GameStart`, and since protocol version 2 `Snapshot(startFen, movesUci, outcome, …)`, `GameEnded(outcome)` and `PlayerPresence(color, connected, forfeitInMs)`). `Unknown` stands in for types of newer servers.
 
 ### 5.2.2 Whitebox `:server`
 
@@ -498,6 +500,10 @@ suspend fun executeMove(player: AuthenticatedParticipant, moveUci: String): Move
 | `GameConnection` | Participant, protocol version and outbound queue. Any thread may call `send` and `close`. Messages that the client's version does not know are dropped here. |
 | `GameConnectionRegistry` | The connections of every game, in memory (see R-01). Knows which colors are connected and broadcasts to a game. |
 | `GameSessionCoordinator` | Reacts to connects, messages and disconnects, and decides who is told what. |
+| `PlayerPresenceMonitor` | Announces when a player disappears or returns, and lets players who stay away lose by abandonment. |
+| `GameEndAnnouncer` | Broadcasts `GameEnded` and stops all timers of the game. |
+| `GameTimers` | Runs delayed actions under the lock of their game, in memory. |
+| `ConnectionHeartbeat` | Pings the client and closes the connection when it shows no sign of life. |
 | `GameLocks` | Handles the events of one game one after the other, so messages arrive in the order in which the changes were saved. |
 
 - On connect, the player receives a `Snapshot`. If both colors are connected, `GameStart` is broadcast. Two connections of the same player do not start a game.
@@ -668,7 +674,43 @@ sequenceDiagram
 
 ---
 
-## 6.5 Scenario 5: Local Pass-and-Play Gameplay
+## 6.5 Scenario 5: Opponent Disconnects
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Gone as Black (client)
+    participant WS as WebSocket handler
+    participant Presence as PlayerPresenceMonitor
+    participant Timers as GameTimers
+    participant GPS as GamePlayService
+    participant White as White (client)
+
+    Gone--xWS: Last connection closes, or is silent for 45 s
+    WS->>Presence: playerDisconnected(game, BLACK)
+    Presence->>Timers: start(BLACK_FORFEIT, 60 s)
+    Presence-->>White: PlayerPresence(BLACK, connected = false, forfeitInMs)
+    Note over White: "Disconnected · 1:00" counts down
+    alt Black returns in time
+        Gone->>WS: Connect
+        WS->>Presence: playerConnects(game, BLACK)
+        Presence->>Timers: cancel(BLACK_FORFEIT)
+        Presence-->>White: PlayerPresence(BLACK, connected = true)
+    else The grace period ends
+        Timers->>Presence: forfeit(BLACK)
+        Presence->>GPS: abandon(gameId, BLACK)
+        GPS-->>Presence: White wins by ABANDONMENT
+        Presence-->>White: GameEnded(outcome)
+    end
+```
+
+- If the opponent is also gone when the grace period ends, nobody wins and the game stays `ACTIVE`.
+- A player with several open tabs is only disconnected when the last one closes.
+- If the game ends in another way, its timers are cancelled. A server restart forgets them.
+
+---
+
+## 6.6 Scenario 6: Local Pass-and-Play Gameplay
 
 For local offline gameplay, no network activity occurs:
 
@@ -737,6 +779,13 @@ The Spring Boot backend is compiled into a standalone executable JAR:
   - `DB_USERNAME`: Database user (defaults to `postgres`).
   - `DB_PASSWORD`: Database password (defaults to `postgres`).
   - `SERVER_PORT`: HTTP/WebSocket listening port (defaults to `8080`).
+- **Application Properties**: Like every Spring property, these can be passed as an argument (`--cheesse.game.disconnect-grace=30s`) or as an environment variable (`CHEESSE_GAME_DISCONNECTGRACE=30s`).
+
+| Property | Default | Meaning |
+|---|---|---|
+| `cheesse.game.disconnect-grace` | `60s` | How long a disconnected player may stay away before losing the game |
+| `cheesse.websocket.ping-interval` | `20s` | How often the server pings every client |
+| `cheesse.websocket.idle-timeout` | `45s` | How long a client may send nothing, not even a pong, before its connection is closed |
 
 ---
 
@@ -786,10 +835,19 @@ sealed class ServerMessage {
 
     // Since protocol version 2
     @Serializable
-    data class Snapshot(val startFen: String, val movesUci: List<String>, val outcome: GameOutcome? = null) : ServerMessage()
+    data class Snapshot(
+        val startFen: String,
+        val movesUci: List<String>,
+        val outcome: GameOutcome? = null,
+        val opponentConnected: Boolean? = null,
+        val opponentForfeitInMs: Long? = null,
+    ) : ServerMessage()
 
     @Serializable
     data class GameEnded(val outcome: GameOutcome) : ServerMessage()
+
+    @Serializable
+    data class PlayerPresence(val color: PlayerColor, val connected: Boolean, val forfeitInMs: Long? = null) : ServerMessage()
 
     @Serializable
     data object Unknown : ServerMessage() // never sent
@@ -834,6 +892,8 @@ graph LR
 - **Project Reactor & Coroutines Bridge**: Server uses `kotlinx-coroutines-reactor` (`mono { ... }`) to seamlessly interoperate between Project Reactor reactive types (`Mono`, `Flux`) and idiomatic Kotlin suspending functions.
 - **One Writer per Connection**: Broadcasts, replies and timers only add to the queue of a `GameConnection`. A single coroutine drains it, so sends never overlap on a session.
 - **One Coroutine per Client Connection**: `ReconnectingGameConnection` connects, reads and waits between attempts in a single coroutine. Cancelling it closes the socket. Every `catch` around suspending calls rethrows `CancellationException`.
+- **Server Timers**: `GameTimers` runs delayed actions as coroutines in a scope that ends with the application. An action holds the lock of its game (`GameLocks`), and so does the code that cancels it, so a cancelled timer never fires. State changes still go through `GameStore`, which rejects them if the game has already ended.
+- **Durations, not Timestamps**: Messages carry remaining milliseconds, because the clocks of client and server may differ. Clients turn them into a deadline on a monotonic clock.
 - **Client Reactive Flows**: State is propagated reactively to the UI using `StateFlow` (for current state snapshot) and `SharedFlow` (for event streams).
 
 ---

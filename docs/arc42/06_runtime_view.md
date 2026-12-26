@@ -163,7 +163,43 @@ sequenceDiagram
 
 ---
 
-## 6.5 Scenario 5: Local Pass-and-Play Gameplay
+## 6.5 Scenario 5: Opponent Disconnects
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Gone as Black (client)
+    participant WS as WebSocket handler
+    participant Presence as PlayerPresenceMonitor
+    participant Timers as GameTimers
+    participant GPS as GamePlayService
+    participant White as White (client)
+
+    Gone--xWS: Last connection closes, or is silent for 45 s
+    WS->>Presence: playerDisconnected(game, BLACK)
+    Presence->>Timers: start(BLACK_FORFEIT, 60 s)
+    Presence-->>White: PlayerPresence(BLACK, connected = false, forfeitInMs)
+    Note over White: "Disconnected · 1:00" counts down
+    alt Black returns in time
+        Gone->>WS: Connect
+        WS->>Presence: playerConnects(game, BLACK)
+        Presence->>Timers: cancel(BLACK_FORFEIT)
+        Presence-->>White: PlayerPresence(BLACK, connected = true)
+    else The grace period ends
+        Timers->>Presence: forfeit(BLACK)
+        Presence->>GPS: abandon(gameId, BLACK)
+        GPS-->>Presence: White wins by ABANDONMENT
+        Presence-->>White: GameEnded(outcome)
+    end
+```
+
+- If the opponent is also gone when the grace period ends, nobody wins and the game stays `ACTIVE`.
+- A player with several open tabs is only disconnected when the last one closes.
+- If the game ends in another way, its timers are cancelled. A server restart forgets them.
+
+---
+
+## 6.6 Scenario 6: Local Pass-and-Play Gameplay
 
 For local offline gameplay, no network activity occurs:
 

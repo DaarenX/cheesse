@@ -25,6 +25,7 @@ import xyz.daaren.cheesse.api.ServerMessage
 class GameSessionWebSocketHandler(
     private val authenticator: GameSessionAuthenticator,
     private val coordinator: GameSessionCoordinator,
+    private val heartbeat: ConnectionHeartbeat,
     private val codec: GameMessageCodec,
 ) : WebSocketHandler {
     private val logger = LoggerFactory.getLogger(GameSessionWebSocketHandler::class.java)
@@ -42,7 +43,9 @@ class GameSessionWebSocketHandler(
             }
         coroutineScope {
             val reader = launch { read(session, connection) }
+            val watcher = launch { heartbeat.watch(connection) }
             write(session, connection)
+            watcher.cancel()
             reader.cancel()
         }
     }
@@ -54,17 +57,24 @@ class GameSessionWebSocketHandler(
         logger.info("WebSocket connected {}", connection.logLabel)
         try {
             coordinator.connected(connection)
-            session.incomingText().collect { connection.receive(it) }
+            session.incomingText(connection).collect { connection.receive(it) }
         } catch (exception: CancellationException) {
             throw exception
         } catch (exception: Exception) {
             connection.fail(exception)
         } finally {
-            withContext(NonCancellable) { coordinator.disconnected(connection) }
+            withContext(NonCancellable) { connection.leave() }
             connection.close(CloseStatus.NORMAL)
             logger.info("WebSocket disconnected {} status={}", connection.logLabel, connection.closeStatus.code)
         }
     }
+
+    private suspend fun GameConnection.leave() =
+        try {
+            coordinator.disconnected(this)
+        } catch (exception: Exception) {
+            logger.error("Could not handle the disconnect {}", logLabel, exception)
+        }
 
     /** A client that vanishes without a close frame is part of normal operation, everything else is a bug. */
     private fun GameConnection.fail(exception: Exception) {
@@ -77,8 +87,9 @@ class GameSessionWebSocketHandler(
     }
 
     /** The payload is read before the message leaves the publisher, because Netty releases its buffer afterwards. */
-    private fun WebSocketSession.incomingText() =
+    private fun WebSocketSession.incomingText(connection: GameConnection) =
         receive()
+            .doOnNext { connection.noteActivity() }
             .filter { it.type == WebSocketMessage.Type.TEXT }
             .map { it.payloadAsText }
             .asFlow()
@@ -98,15 +109,19 @@ class GameSessionWebSocketHandler(
         session: WebSocketSession,
         connection: GameConnection,
     ) {
-        val messages =
-            connection.outbound.map { message ->
-                val payload = codec.encode(message)
-                logger.info("WebSocket sending {} payload={}", connection.logLabel, payload)
-                session.textMessage(payload)
+        val frames =
+            connection.outbound.map { frame ->
+                when (frame) {
+                    is OutboundFrame.Message -> session.textMessage(connection.encode(frame.message))
+                    OutboundFrame.Ping -> session.pingMessage { it.wrap(ByteArray(0)) }
+                }
             }
-        session.send(messages.asFlux()).awaitSingleOrNull()
+        session.send(frames.asFlux()).awaitSingleOrNull()
         session.close(connection.closeStatus).awaitSingleOrNull()
     }
+
+    private fun GameConnection.encode(message: ServerMessage): String =
+        codec.encode(message).also { logger.info("WebSocket sending {} payload={}", logLabel, it) }
 
     private val GameConnection.logLabel: String
         get() = "gameId=$gameId playerId=${participant.playerId} color=${participant.color} sessionId=$sessionId"

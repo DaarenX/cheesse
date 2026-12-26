@@ -50,6 +50,7 @@ class GameScreenModel(
             lastMove = board.lastMove,
             checkedKingSquare = board.checkedKingSquare,
             connection = session.connection,
+            opponent = session.opponent,
         )
     }
 

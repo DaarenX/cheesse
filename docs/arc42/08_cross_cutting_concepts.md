@@ -36,10 +36,19 @@ sealed class ServerMessage {
 
     // Since protocol version 2
     @Serializable
-    data class Snapshot(val startFen: String, val movesUci: List<String>, val outcome: GameOutcome? = null) : ServerMessage()
+    data class Snapshot(
+        val startFen: String,
+        val movesUci: List<String>,
+        val outcome: GameOutcome? = null,
+        val opponentConnected: Boolean? = null,
+        val opponentForfeitInMs: Long? = null,
+    ) : ServerMessage()
 
     @Serializable
     data class GameEnded(val outcome: GameOutcome) : ServerMessage()
+
+    @Serializable
+    data class PlayerPresence(val color: PlayerColor, val connected: Boolean, val forfeitInMs: Long? = null) : ServerMessage()
 
     @Serializable
     data object Unknown : ServerMessage() // never sent
@@ -84,6 +93,8 @@ graph LR
 - **Project Reactor & Coroutines Bridge**: Server uses `kotlinx-coroutines-reactor` (`mono { ... }`) to seamlessly interoperate between Project Reactor reactive types (`Mono`, `Flux`) and idiomatic Kotlin suspending functions.
 - **One Writer per Connection**: Broadcasts, replies and timers only add to the queue of a `GameConnection`. A single coroutine drains it, so sends never overlap on a session.
 - **One Coroutine per Client Connection**: `ReconnectingGameConnection` connects, reads and waits between attempts in a single coroutine. Cancelling it closes the socket. Every `catch` around suspending calls rethrows `CancellationException`.
+- **Server Timers**: `GameTimers` runs delayed actions as coroutines in a scope that ends with the application. An action holds the lock of its game (`GameLocks`), and so does the code that cancels it, so a cancelled timer never fires. State changes still go through `GameStore`, which rejects them if the game has already ended.
+- **Durations, not Timestamps**: Messages carry remaining milliseconds, because the clocks of client and server may differ. Clients turn them into a deadline on a monotonic clock.
 - **Client Reactive Flows**: State is propagated reactively to the UI using `StateFlow` (for current state snapshot) and `SharedFlow` (for event streams).
 
 ---
