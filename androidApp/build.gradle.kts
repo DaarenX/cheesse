@@ -10,9 +10,12 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.foundation)
-    implementation(libs.ktor.client.android)
+    implementation(libs.ktor.client.cio)
     implementation(libs.logback.android)
     debugImplementation(libs.compose.ui.tooling)
+    testImplementation(libs.kotlin.testJunit)
+    testImplementation(libs.jvm.kotlinx.coroutines.test)
+    testImplementation(libs.mockwebserver)
 }
 
 android {

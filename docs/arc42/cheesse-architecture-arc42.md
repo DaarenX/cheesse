@@ -85,7 +85,7 @@ Architecture constraints define the organizational, technical, and process-orien
   - Voyager navigation framework with `ScreenModel` architecture.
   - Dependency injection powered by Kodein DI (`kodein-di-framework-compose`).
 - **Networking & Serialization**:
-  - Ktor Client utilizing engine adapters per target (`ktor-client-cio` on JVM, `ktor-client-darwin` on iOS, `ktor-client-js-wasm-js` on Web, `ktor-client-android` on Android).
+  - Ktor Client utilizing engine adapters per target (`ktor-client-cio` on JVM and Android, `ktor-client-darwin` on iOS, `ktor-client-js-wasm-js` on Web). `ktor-client-android` has no WebSocket support, and `ktor-client-okhttp` ignores the ping interval of the client. CIO supports TLS up to version 1.2 and does not apply Android's block on unencrypted HTTP, so `http://` server URLs work.
   - WebSockets for bi-directional real-time communication.
   - `kotlinx.serialization` with polymorphic JSON encoding across both client and server.
 - **Chess Engine**:
