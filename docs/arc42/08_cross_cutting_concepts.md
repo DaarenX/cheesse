@@ -33,11 +33,26 @@ sealed class ServerMessage {
 
     @Serializable
     data object GameStart : ServerMessage()
+
+    // Since protocol version 2
+    @Serializable
+    data class Snapshot(val startFen: String, val movesUci: List<String>, val outcome: GameOutcome? = null) : ServerMessage()
+
+    @Serializable
+    data class GameEnded(val outcome: GameOutcome) : ServerMessage()
+
+    @Serializable
+    data object Unknown : ServerMessage() // never sent
 }
 ```
 
 - **Compile-Time Safety**: Sealed hierarchies ensure exhaustive handling on both client and server.
-- **Backwards Compatibility**: Unknown JSON properties are ignored via `ignoreUnknownKeys = true`.
+- **Backwards Compatibility** (ADR-010): Web clients can be older than the server.
+  - New optional fields can be added at any time: unknown JSON properties are ignored via `ignoreUnknownKeys = true`.
+  - New `ServerMessage` types need a protocol version. `GameConnection` drops messages that are newer than the version announced by the client, and an exhaustive `when` forces every new type to declare its version.
+  - Clients decode unknown types to `ServerMessage.Unknown` and ignore them.
+  - Clients send `ClientMessage` types other than `Move` only after a `Snapshot`, because older servers close the connection on unknown types.
+  - The type names are the fully qualified class names, so message classes must not be moved or renamed. `MessageFormatTest` checks the exact JSON.
 
 ---
 
@@ -51,8 +66,9 @@ graph LR
         UserInput["User Gesture"] --> ScreenModelScope["ScreenModel CoroutineScope"]
         ScreenModelScope --> ChannelOut["Channel<ClientMessage>"]
         ChannelOut --> KtorWS["Ktor WebSocket Client"]
-        KtorWS --> SharedFlowUpdates["MutableSharedFlow<ServerMessage>"]
-        SharedFlowUpdates --> StateFlowUI["StateFlow<GameState>"]
+        KtorWS --> Incoming["Channel<ServerMessage>"]
+        Incoming --> SessionState["StateFlow<GameSessionState>"]
+        SessionState --> StateFlowUI["StateFlow<GameState>"]
     end
 
     subgraph Server Concurrency
@@ -60,10 +76,13 @@ graph LR
         WebFluxFilter --> WSHandler["GameSessionWebSocketHandler (Mono / Flux)"]
         WSHandler --> MonoCoroutines["Kotlin Coroutines (mono { ... })"]
         MonoCoroutines --> R2DBC["Spring Data R2DBC (Non-blocking Driver)"]
+        MonoCoroutines --> Queue["Outbound queue per connection"]
+        Queue --> Netty
     end
 ```
 
 - **Project Reactor & Coroutines Bridge**: Server uses `kotlinx-coroutines-reactor` (`mono { ... }`) to seamlessly interoperate between Project Reactor reactive types (`Mono`, `Flux`) and idiomatic Kotlin suspending functions.
+- **One Writer per Connection**: Broadcasts, replies and timers only add to the queue of a `GameConnection`. A single coroutine drains it, so sends never overlap on a session.
 - **Client Reactive Flows**: State is propagated reactively to the UI using `StateFlow` (for current state snapshot) and `SharedFlow` (for event streams).
 
 ---
@@ -119,10 +138,10 @@ class GameExceptionHandler {
 }
 ```
 
-### 8.4.2 WebSocket Layer (`SessionAction`)
+### 8.4.2 WebSocket Layer (`GameSessionCoordinator`)
 
 WebSocket errors are segregated into recoverable and unrecoverable failures:
-- **Recoverable (Turn or Move Violation, Game Already Over)**: Emits `SessionAction.Reply(ServerMessage.Error("It is not your turn"))` (or `"Illegal move: ..."`, `"Waiting for an opponent to join"`, `"Game is over: ..."`).
+- **Recoverable (Turn or Move Violation, Game Already Over)**: Replies to the sender with `ServerMessage.Error("It is not your turn")` (or `"Illegal move: ..."`, `"Waiting for an opponent to join"`, `"Game is over: ..."`).
 - **Unrecoverable (Auth Failure / Malformed JSON)**: Closes connection with standard WebSocket close codes (`1008 POLICY_VIOLATION` for auth, `1007 BAD_DATA` for malformed JSON).
 
 ---

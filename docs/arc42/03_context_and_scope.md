@@ -63,7 +63,7 @@ graph LR
     ClientApp -->|HTTP POST /games JSON| Backend
     ClientApp -->|HTTP POST /games/join JSON| Backend
     ClientApp -->|HTTP GET /games/{id} JSON| Backend
-    ClientApp <-->|WebSocket ws://:8080/ws/game-session/{id}?playerToken={token} JSON| Backend
+    ClientApp <-->|WebSocket ws://:8080/ws/game-session/{id}?playerToken={token}&protocolVersion=2 JSON| Backend
     Backend <-->|R2DBC TCP Port 5432 Reactive SQL| DB
 ```
 
@@ -79,13 +79,16 @@ graph LR
 
 #### 2. Real-Time Protocol (WebSocket, Port 8080)
 
-- **URI**: `/ws/game-session/{id}?playerToken={playerToken}`
+- **URI**: `/ws/game-session/{id}?playerToken={playerToken}&protocolVersion=2`
+- **Versioning**: A missing `protocolVersion` means version 1. The server never sends version 2 message types to version 1 connections, and clients ignore types they do not know (ADR-010).
 - **Authentication**: Validated at connection handshake. The query parameter `playerToken` must match the stored UUID for either the white seat or black seat for `id`. If mismatched or missing, the server closes the session with status `1008 POLICY_VIOLATION`.
 - **Client to Server Messages (`ClientMessage`)**:
   - `{"type": "xyz.daaren.cheesse.api.ClientMessage.Move", "moveUci": "e2e4"}`
 - **Server to Client Messages (`ServerMessage`)**:
-  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.GameStart"}`: Broadcast once both player sessions are active.
+  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.GameStart"}`: Broadcast whenever a player connects and both colors are connected.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Move", "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1", "startFen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "movesUci": ["e2e4"]}`: Broadcast after a valid move, carrying the full move history.
+  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Snapshot", "startFen": "...", "movesUci": ["e2e4"], "outcome": null}` (version 2): The complete game, always the first message on a connection. Version 1 connections to a game with moves receive a `Move` with the full history instead.
+  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.GameEnded", "outcome": {"winner": "BLACK", "reason": "CHECKMATE"}}` (version 2): Broadcast when the game finishes, after the final `Move`. `winner` is `null` for a draw.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Error", "message": "It is not your turn"}`: Unicast reply on illegal action (also `Illegal move: ...`, `Waiting for an opponent to join` and `Game is over: ...`).
 
 #### 3. Database Interface (R2DBC, Port 5432)

@@ -9,6 +9,7 @@ import java.net.http.WebSocket
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -61,10 +62,20 @@ class TestSocket private constructor(
     }
 }
 
-fun gamePath(
-    gameId: Long,
-    playerToken: String,
-): String = "$gameId?playerToken=$playerToken"
+data class ConnectedPlayers(
+    val white: TestSocket,
+    val black: TestSocket,
+) {
+    fun forEach(action: (TestSocket) -> Unit) = listOf(white, black).forEach(action)
+
+    /** Plays [moves] alternately, starting with white, and checks that both players receive nothing but each move. */
+    fun play(vararg moves: String) {
+        moves.forEachIndexed { index, move ->
+            (if (index % 2 == 0) white else black).sendMove(move)
+            forEach { assertEquals(move, it.expect<ServerMessage.Move>().movesUci.last()) }
+        }
+    }
+}
 
 class CollectingListener : WebSocket.Listener {
     val messages = LinkedBlockingQueue<String>()

@@ -15,26 +15,26 @@ Three server defects block the same work:
 
 ## Requirements
 Versioning:
-- [ ] Add `PROTOCOL_VERSION = 2` to `shared`. Clients send `protocolVersion=2` as a query parameter on the WebSocket URL; the server treats a missing value as 1.
-- [ ] The server never sends message types introduced from now on to version 1 connections. New optional fields on existing messages are fine for both.
-- [ ] Clients ignore unknown server messages instead of disconnecting: add `ServerMessage.Unknown` through `polymorphicDefaultDeserializer` in the client's `Json`.
-- [ ] A client only sends new `ClientMessage` types after it has received a `Snapshot`, which proves that the server speaks version 2.
+- [x] Add `PROTOCOL_VERSION = 2` to `shared`. Clients send `protocolVersion=2` as a query parameter on the WebSocket URL; the server treats a missing value as 1.
+- [x] The server never sends message types introduced from now on to version 1 connections. New optional fields on existing messages are fine for both.
+- [x] Clients ignore unknown server messages instead of disconnecting: add `ServerMessage.Unknown` through `polymorphicDefaultDeserializer` in the client's `Json`.
+- [x] A client only sends new `ClientMessage` types after it has received a `Snapshot`, which proves that the server speaks version 2.
 
 New server messages (version 2):
-- [ ] `Snapshot(startFen, movesUci, outcome: GameOutcome? = null)`, sent to the connecting session first, before any `GameStart`
-- [ ] `GameEnded(outcome: GameOutcome)`, broadcast when a game finishes, after the final `Move`
+- [x] `Snapshot(startFen, movesUci, outcome: GameOutcome? = null)`, sent to the connecting session first, before any `GameStart`
+- [x] `GameEnded(outcome: GameOutcome)`, broadcast when a game finishes, after the final `Move`
 
 Version 1 connections that join a game with moves get a normal `Move` message with the full history instead of a `Snapshot`.
 
 Server connection handling:
-- [ ] Track connections per game as objects holding session, participant and protocol version
-- [ ] Send `GameStart` when **both colors** are connected
-- [ ] Give each connection one outbound queue (for example a Reactor `Sinks.Many`) drained by a single `session.send`. Handle concurrent emits explicitly.
+- [x] Track connections per game as objects holding session, participant and protocol version
+- [x] Send `GameStart` when **both colors** are connected
+- [x] Give each connection one outbound queue (for example a Reactor `Sinks.Many`) drained by a single `session.send`. Handle concurrent emits explicitly.
 
 Client:
-- [ ] `MultiplayerGameSession` applies `Snapshot` and `Move` to its history and exposes the outcome. `GameScreenModel` shows a server outcome even when the board itself is not final.
-- [ ] `ChessServerService` uses `MutableSharedFlow(replay = 1)`, so once more message types exist, a late subscriber can miss the last `Move`. Keep the game state in a `StateFlow` instead of relying on replay.
-- [ ] `GameDialogs.kt` can show every `GameEndReason`
+- [x] `MultiplayerGameSession` applies `Snapshot` and `Move` to its history and exposes the outcome. `GameScreenModel` shows a server outcome even when the board itself is not final.
+- [x] `ChessServerService` uses `MutableSharedFlow(replay = 1)`, so once more message types exist, a late subscriber can miss the last `Move`. Keep the game state in a `StateFlow` instead of relying on replay.
+- [x] `GameDialogs.kt` can show every `GameEndReason`
 
 ## Implementation notes
 - `GameSessionWebSocketHandler.kt` is 259 lines with a very long `handle`. Extract the connection registry and message handling into their own classes first, without changing behaviour.

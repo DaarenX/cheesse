@@ -34,10 +34,11 @@ sequenceDiagram
     Backend-->>Service: 201 Created (CreateGameResponse)
     Service-->>Model: CreateGameResponse
     Model->>Service: connectToGameSession(gameId, playerToken)
-    Service->>WSHandler: WebSocket Connect /ws/game-session/{id}?playerToken={token}
+    Service->>WSHandler: WebSocket Connect /ws/game-session/{id}?playerToken={token}&protocolVersion=2
     WSHandler->>GS: authenticateParticipant(gameId, playerToken)
     GS-->>WSHandler: AuthenticatedParticipant
-    WSHandler->>WSHandler: Register session in sessionsByGameId[gameId]
+    WSHandler->>WSHandler: Register connection
+    WSHandler-->>Service: ServerMessage.Snapshot (no moves yet)
     Model->>UI: Update HomeUiState(waitingLobby = WaitingLobby(joinToken))
     UI-->>Host: Displays "Share this join token: <UUID>"
 ```
@@ -74,10 +75,10 @@ sequenceDiagram
     Backend-->>GuestService: 200 OK (JoinGameResponse)
     GuestService-->>GuestModel: JoinGameResponse
     GuestModel->>GuestService: connectToGameSession(gameId, playerToken)
-    GuestService->>WSHandler: WebSocket Connect /ws/game-session/{id}?playerToken={token}
-    WSHandler->>WSHandler: Register Guest session in sessionsByGameId[gameId]
-    WSHandler->>WSHandler: notifyGameStartIfReady(gameId)
-    Note over WSHandler: activeSessions == 2 & both players assigned
+    GuestService->>WSHandler: WebSocket Connect /ws/game-session/{id}?playerToken={token}&protocolVersion=2
+    WSHandler->>WSHandler: Register Guest connection
+    WSHandler-->>GuestService: ServerMessage.Snapshot
+    Note over WSHandler: Both colors are connected
     WSHandler-->>HostService: WebSocket Broadcast: ServerMessage.GameStart
     WSHandler-->>GuestService: WebSocket Broadcast: ServerMessage.GameStart
     HostService-->>GuestModel: gameStartEvents.emit(MultiplayerGameSession)
@@ -123,8 +124,9 @@ sequenceDiagram
     GS-->>WSHandler: MoveExecutionResult.Success(savedGame)
     WSHandler-->>Session: WebSocket Broadcast: ServerMessage.Move(newFen, startFen, movesUci)
     WSHandler-->>OpponentSession: WebSocket Broadcast: ServerMessage.Move(newFen, startFen, movesUci)
-    Session->>Model: updates Flow emits ChessGameHistory
-    OpponentSession->>Model: updates Flow emits ChessGameHistory
+    Session->>Model: state emits the confirmed history
+    OpponentSession->>Model: state emits the confirmed history
+    Note over WSHandler: If the move finished the game, ServerMessage.GameEnded(outcome) follows
     Model->>UI: Renders updated piece positions, highlights, and flips turn
 ```
 
@@ -141,4 +143,4 @@ For local offline gameplay, no network activity occurs:
    - `GameScreenModel.makeMove(moveUci)` invokes `OfflineGameSession.sendMove(moveUci)`.
    - `OfflineGameSession.isTurnAllowed(color)` returns `true` regardless of turn color.
    - `chessEngineAdapter.applyMove(currentHistory, moveUci)` evaluates legality locally.
-   - On success, `_updates.emit(result.history)` triggers recomposition on `GameScreen`.
+   - On success, the new `GameSessionState` triggers recomposition on `GameScreen`.

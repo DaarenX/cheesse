@@ -1,0 +1,41 @@
+package xyz.daaren.cheesse.api
+
+import kotlinx.serialization.json.Json
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** Deployed clients and servers rely on these exact messages, so changing an expected string breaks them. */
+class MessageFormatTest {
+    @Test
+    fun `client move keeps its format`() {
+        assertFormat("""{"type":"xyz.daaren.cheesse.api.ClientMessage.Move","moveUci":"e2e4"}""", ClientMessage.Move("e2e4"))
+    }
+
+    @Test
+    fun `server move keeps its format`() {
+        assertFormat(
+            """{"type":"xyz.daaren.cheesse.api.ServerMessage.Move","fen":"fen","startFen":"start","movesUci":["e2e4"]}""",
+            ServerMessage.Move("fen", "start", listOf("e2e4")),
+        )
+    }
+
+    @Test
+    fun `server error keeps its format`() {
+        assertFormat("""{"type":"xyz.daaren.cheesse.api.ServerMessage.Error","message":"no"}""", ServerMessage.Error("no"))
+    }
+
+    @Test
+    fun `game start keeps its format`() {
+        assertFormat("""{"type":"xyz.daaren.cheesse.api.ServerMessage.GameStart"}""", ServerMessage.GameStart)
+    }
+
+    private fun assertFormat(
+        expected: String,
+        message: ClientMessage,
+    ) = assertEquals(expected, Json.encodeToString<ClientMessage>(message))
+
+    private fun assertFormat(
+        expected: String,
+        message: ServerMessage,
+    ) = assertEquals(expected, Json.encodeToString<ServerMessage>(message))
+}

@@ -23,8 +23,9 @@ import androidx.compose.ui.unit.dp
 import cheesse.composeapp.generated.resources.Res
 import cheesse.composeapp.generated.resources.cheesse_icon
 import org.jetbrains.compose.resources.painterResource
+import xyz.daaren.cheesse.api.GameEndReason
+import xyz.daaren.cheesse.api.GameOutcome
 import xyz.daaren.cheesse.api.PlayerColor
-import xyz.daaren.cheesse.domain.chess.ChessGameResult
 import xyz.daaren.cheesse.domain.chess.ChessPiece
 import xyz.daaren.cheesse.domain.chess.ChessPieceType
 import xyz.daaren.cheesse.ui.components.ButtonOptions
@@ -87,11 +88,11 @@ private fun ChessPieceType.promotionSuffix(): String =
 
 @Composable
 fun GameOverDialog(
-    gameResult: ChessGameResult,
+    outcome: GameOutcome,
     onBackToMenu: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    CheesseDialog(title = gameResult.title(), onDismissRequest = onDismiss) {
+    CheesseDialog(title = outcome.title(), onDismissRequest = onDismiss) {
         Box(
             Modifier.size(88.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
             contentAlignment = Alignment.Center,
@@ -99,7 +100,7 @@ fun GameOverDialog(
             Image(painterResource(Res.drawable.cheesse_icon), contentDescription = null, modifier = Modifier.size(56.dp))
         }
         Text(
-            gameResult.reason(),
+            outcome.reasonText(),
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -109,21 +110,18 @@ fun GameOverDialog(
     }
 }
 
-private fun ChessGameResult.title(): String =
-    when (this) {
-        is ChessGameResult.Win -> "${winner.displayName()} wins!"
-        is ChessGameResult.Draw -> "Draw"
-        ChessGameResult.Ongoing -> "Game over"
-    }
+private fun GameOutcome.title(): String = winner?.let { "${it.displayName()} wins!" } ?: "Draw"
 
-private fun ChessGameResult.reason(): String =
-    when (this) {
-        is ChessGameResult.Win -> "by checkmate"
-        ChessGameResult.Draw.Stalemate -> "by stalemate"
-        ChessGameResult.Draw.ThreefoldRepetition -> "by threefold repetition"
-        ChessGameResult.Draw.FiftyMoveRule -> "by the fifty-move rule"
-        ChessGameResult.Draw.InsufficientMaterial -> "by insufficient material"
-        ChessGameResult.Ongoing -> ""
+private fun GameOutcome.reasonText(): String =
+    when (reason) {
+        GameEndReason.CHECKMATE -> "by checkmate"
+        GameEndReason.STALEMATE -> "by stalemate"
+        GameEndReason.THREEFOLD_REPETITION -> "by threefold repetition"
+        GameEndReason.FIFTY_MOVE_RULE -> "by the fifty-move rule"
+        GameEndReason.INSUFFICIENT_MATERIAL -> "by insufficient material"
+        GameEndReason.RESIGNATION -> "by resignation"
+        GameEndReason.TIMEOUT -> "on time"
+        GameEndReason.ABANDONMENT -> "by abandonment"
     }
 
 fun PlayerColor.displayName(): String = name.lowercase().replaceFirstChar { it.uppercase() }

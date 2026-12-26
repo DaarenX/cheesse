@@ -9,6 +9,8 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.testcontainers.postgresql.PostgreSQLContainer
+import xyz.daaren.cheesse.api.ServerMessage
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /** The container is a bean, so it lives as long as the cached Spring context that all test classes share. */
 @TestConfiguration(proxyBeanMethods = false)
@@ -27,7 +29,7 @@ abstract class ServerIntegrationTest {
 
     protected lateinit var api: GameApi
 
-    private val sockets = mutableListOf<TestSocket>()
+    private val sockets = ConcurrentLinkedQueue<TestSocket>()
 
     @BeforeEach
     fun createApi() {
@@ -42,8 +44,27 @@ abstract class ServerIntegrationTest {
     /** [path] is everything after `/ws/game-session/`. */
     protected fun connect(path: String): TestSocket = TestSocket.open(port, path).also { sockets.add(it) }
 
+    /** Connects like a current client. A null [protocolVersion] behaves like a client from before versioning. */
     protected fun connect(
         gameId: Long,
         playerToken: String,
-    ): TestSocket = connect(gamePath(gameId, playerToken))
+        protocolVersion: Int? = PROTOCOL_VERSION,
+    ): TestSocket {
+        val version = protocolVersion?.let { "&protocolVersion=$it" }.orEmpty()
+        return connect("$gameId?playerToken=$playerToken$version")
+    }
+
+    /** Connects white and black and waits until the game has started for both. */
+    protected fun connectPlayers(
+        game: StartedGame,
+        protocolVersion: Int? = PROTOCOL_VERSION,
+    ): ConnectedPlayers {
+        val players =
+            ConnectedPlayers(
+                white = connect(game.id, game.white.playerToken, protocolVersion),
+                black = connect(game.id, game.black.playerToken, protocolVersion),
+            )
+        players.forEach { it.await<ServerMessage.GameStart>() }
+        return players
+    }
 }

@@ -39,7 +39,7 @@ class GameStatusIntegrationTest : ServerIntegrationTest() {
 
         host.sendMove("e2e4")
 
-        assertContains(host.expect<ServerMessage.Error>().message, "opponent")
+        assertContains(host.await<ServerMessage.Error>().message, "opponent")
         assertEquals(DEFAULT_FEN, api.getGame(created.gameId).fen)
     }
 
@@ -48,7 +48,7 @@ class GameStatusIntegrationTest : ServerIntegrationTest() {
         val game = api.startGame()
         val before = entity(game.id)
 
-        play(game, listOf("e2e4"))
+        connectPlayers(game).play("e2e4")
 
         val after = entity(game.id)
         assertEquals(GameStatus.ACTIVE, after.status)
@@ -60,7 +60,7 @@ class GameStatusIntegrationTest : ServerIntegrationTest() {
     fun `checkmate finishes the game with a winner`() {
         val game = api.startGame()
 
-        play(game, listOf("f2f3", "e7e5", "g2g4", "d8h4"))
+        connectPlayers(game).play("f2f3", "e7e5", "g2g4", "d8h4")
 
         assertFinished(game.id, GameOutcome(PlayerColor.BLACK, GameEndReason.CHECKMATE))
     }
@@ -69,7 +69,7 @@ class GameStatusIntegrationTest : ServerIntegrationTest() {
     fun `threefold repetition finishes the game without a winner`() {
         val game = api.startGame()
 
-        play(game, List(2) { listOf("g1f3", "g8f6", "f3g1", "f6g8") }.flatten())
+        connectPlayers(game).play("g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1", "f6g8")
 
         assertFinished(game.id, GameOutcome(null, GameEndReason.THREEFOLD_REPETITION))
     }
@@ -81,19 +81,8 @@ class GameStatusIntegrationTest : ServerIntegrationTest() {
 
         white.sendMove("e2e4")
 
-        assertContains(white.expect<ServerMessage.Error>().message, "Game is over")
+        assertContains(white.await<ServerMessage.Error>().message, "Game is over")
         assertFinished(legacy.id!!, GameOutcome(PlayerColor.BLACK, GameEndReason.CHECKMATE))
-    }
-
-    private fun play(
-        game: StartedGame,
-        moves: List<String>,
-    ) {
-        val sockets = listOf(connect(game.id, game.white.playerToken), connect(game.id, game.black.playerToken))
-        moves.forEachIndexed { index, move ->
-            sockets[index % 2].sendMove(move)
-            sockets.forEach { it.await<ServerMessage.Move>() }
-        }
     }
 
     private fun assertFinished(

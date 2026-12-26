@@ -13,7 +13,7 @@ description: Keep docs/arc42 in sync with Cheesse code. Use after changing REST 
 | `shared/.../api/GameMoveMessage.kt` (`ClientMessage`, `ServerMessage`) | `03_context_and_scope`, `08_cross_cutting_concepts` |
 | `shared/.../domain/chess/` (`ChessEngineAdapter`, `DefaultChessEngineAdapter`) | `04_solution_strategy`, `05_building_block_view`, `06_runtime_view` |
 | `server/.../api/game/` (`GameController`, `GameExceptionHandler`) | `03_context_and_scope`, `05_building_block_view`, `08_cross_cutting_concepts` |
-| `server/.../websocket/game/GameSessionWebSocketHandler.kt` | `03_context_and_scope`, `05_building_block_view`, `06_runtime_view` |
+| `server/.../websocket/game/` | `03_context_and_scope`, `05_building_block_view`, `06_runtime_view` |
 | `server/.../domain/game/` | `05_building_block_view`, `06_runtime_view` |
 | `server/.../persistence/game/`, `schema.sql` | `05_building_block_view`, `08_cross_cutting_concepts` |
 | `composeApp/.../ui/`, `composeApp/.../data/` | `04_solution_strategy`, `05_building_block_view`, `08_cross_cutting_concepts` |

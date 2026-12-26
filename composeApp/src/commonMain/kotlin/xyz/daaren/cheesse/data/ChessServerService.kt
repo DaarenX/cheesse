@@ -13,12 +13,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import xyz.daaren.cheesse.PROTOCOL_VERSION
+import xyz.daaren.cheesse.PROTOCOL_VERSION_PARAMETER
 import xyz.daaren.cheesse.api.ClientMessage
 import xyz.daaren.cheesse.api.CreateGameRequest
 import xyz.daaren.cheesse.api.CreateGameResponse
@@ -62,14 +63,15 @@ class ChessServerServiceImpl : ChessServerService {
         playerToken: String,
     ): GameSessionConnection {
         val outgoing = Channel<ClientMessage>(Channel.UNLIMITED)
-        val updates = MutableSharedFlow<ServerMessage>(replay = 1, extraBufferCapacity = 16)
+        val incoming = Channel<ServerMessage>(Channel.UNLIMITED)
 
         repositoryScope.launch {
             try {
                 val currentUrl = normalizeBaseUrl(_serverUrl.value)
+                val query = "playerToken=$playerToken&$PROTOCOL_VERSION_PARAMETER=$PROTOCOL_VERSION"
                 val wsProtocol = if (currentUrl.startsWith("https")) "wss" else "ws"
                 val baseUrlWithoutProtocol = currentUrl.substringAfter("://")
-                val wsUrl = "$wsProtocol://$baseUrlWithoutProtocol/ws/game-session/$id?playerToken=$playerToken"
+                val wsUrl = "$wsProtocol://$baseUrlWithoutProtocol/ws/game-session/$id?$query"
 
                 httpClient.webSocket(wsUrl) {
                     launch {
@@ -79,7 +81,7 @@ class ChessServerServiceImpl : ChessServerService {
                     }
 
                     while (true) {
-                        updates.emit(receiveDeserialized())
+                        incoming.send(receiveDeserialized())
                     }
                 }
             } catch (e: Exception) {
@@ -92,10 +94,13 @@ class ChessServerServiceImpl : ChessServerService {
             }
         }
 
-        return GameSessionConnection(
-            updates = updates.asSharedFlow(),
-            sendMove = { outgoing.send(it) },
-        )
+        return object : GameSessionConnection {
+            override val messages = incoming.receiveAsFlow()
+
+            override fun send(message: ClientMessage) {
+                outgoing.trySend(message)
+            }
+        }
     }
 
     override suspend fun createGame(color: GameColorPreference): CreateGameResponse =

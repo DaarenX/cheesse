@@ -5,7 +5,6 @@ import org.springframework.http.HttpMethod
 import xyz.daaren.cheesse.api.GameColorPreference
 import xyz.daaren.cheesse.api.JoinGameRequest
 import xyz.daaren.cheesse.api.PlayerColor
-import xyz.daaren.cheesse.api.ServerMessage
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -81,23 +80,13 @@ class GameAuthIntegrationTest : ServerIntegrationTest() {
         assertEquals(1008, connect(game.id, "invalid-token").awaitCloseCode())
 
         val white = connect(game.id, game.white.playerToken)
+        val snapshot = white.nextText()
         white.sendMove("e2e4")
-        val moveMessage = white.nextText()
+        val move = white.nextText()
 
-        assertTrue(moveMessage.contains("\"movesUci\":[\"e2e4\"]"), moveMessage)
-        listOf("joinToken", "playerToken", game.white.playerToken, game.black.playerToken).forEach {
-            assertFalse(moveMessage.contains(it), moveMessage)
+        assertTrue(move.contains("\"movesUci\":[\"e2e4\"]"), move)
+        listOf("joinToken", "playerToken", game.white.playerToken, game.black.playerToken).forEach { secret ->
+            listOf(snapshot, move).forEach { message -> assertFalse(message.contains(secret), message) }
         }
-    }
-
-    @Test
-    fun `websocket broadcasts game start when both players are connected`() {
-        val created = api.createGame()
-        val creatorSocket = connect(created.gameId, created.playerToken)
-        val joined = api.joinGame(created.joinToken)
-        val joinerSocket = connect(created.gameId, joined.playerToken)
-
-        creatorSocket.expect<ServerMessage.GameStart>()
-        joinerSocket.expect<ServerMessage.GameStart>()
     }
 }

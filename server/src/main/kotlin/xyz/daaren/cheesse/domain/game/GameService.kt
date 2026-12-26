@@ -56,11 +56,6 @@ class GameService(
         return JoinedGame(gameId = game.id, playerId = seat.playerId, playerToken = seat.playerToken, color = color)
     }
 
-    suspend fun isGameReady(gameId: Long): Boolean {
-        val game = gameStore.find(gameId) ?: return false
-        return game.whiteSeat != null && game.blackSeat != null
-    }
-
     suspend fun authenticateParticipant(
         gameId: Long,
         playerToken: String,

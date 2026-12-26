@@ -1,20 +1,19 @@
 package xyz.daaren.cheesse
 
+import xyz.daaren.cheesse.api.GameEndReason
+import xyz.daaren.cheesse.api.GameOutcome
+import xyz.daaren.cheesse.api.PlayerColor
 import xyz.daaren.cheesse.api.ServerMessage
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
 
 class GameMoveIntegrationTest : ServerIntegrationTest() {
-    private lateinit var white: TestSocket
-    private lateinit var black: TestSocket
-
     @Test
     fun `a legal move is broadcast to both players`() {
-        connectPlayers()
+        val players = connectPlayers(api.startGame())
 
-        white.sendMove("e2e4")
+        players.white.sendMove("e2e4")
 
         val expected =
             ServerMessage.Move(
@@ -22,59 +21,39 @@ class GameMoveIntegrationTest : ServerIntegrationTest() {
                 startFen = DEFAULT_FEN,
                 movesUci = listOf("e2e4"),
             )
-        assertEquals(expected, white.nextReply())
-        assertEquals(expected, black.nextReply())
+        players.forEach { assertEquals(expected, it.expect<ServerMessage.Move>()) }
     }
 
     @Test
     fun `an illegal move is reported to the sender only and keeps the connection usable`() {
-        connectPlayers()
+        val players = connectPlayers(api.startGame())
 
-        white.sendMove("e2e5")
+        players.white.sendMove("e2e5")
 
-        assertContains(assertIs<ServerMessage.Error>(white.nextReply()).message, "Illegal move: e2e5")
-        assertStillPlayable()
+        assertContains(players.white.expect<ServerMessage.Error>().message, "Illegal move: e2e5")
+        players.play("e2e4", "e7e5")
     }
 
     @Test
     fun `a move out of turn is reported to the sender only and keeps the connection usable`() {
-        connectPlayers()
+        val players = connectPlayers(api.startGame())
 
-        black.sendMove("e7e5")
+        players.black.sendMove("e7e5")
 
-        assertContains(assertIs<ServerMessage.Error>(black.nextReply()).message, "It is not your turn")
-        assertStillPlayable()
+        assertContains(players.black.expect<ServerMessage.Error>().message, "It is not your turn")
+        players.play("e2e4", "e7e5")
     }
 
     @Test
-    fun `moves after checkmate are answered with an error`() {
-        connectPlayers()
-        play("f2f3", "e7e5", "g2g4", "d8h4")
+    fun `checkmate is announced after the final move and ends the game`() {
+        val players = connectPlayers(api.startGame())
+        players.play("f2f3", "e7e5", "g2g4", "d8h4")
 
-        white.sendMove("e2e4")
+        val outcome = GameOutcome(PlayerColor.BLACK, GameEndReason.CHECKMATE)
+        players.forEach { assertEquals(outcome, it.expect<ServerMessage.GameEnded>().outcome) }
 
-        assertContains(assertIs<ServerMessage.Error>(white.nextReply()).message, "Game is over")
-        black.expectNothing()
-    }
-
-    private fun connectPlayers() {
-        val game = api.startGame()
-        white = connect(game.id, game.white.playerToken)
-        black = connect(game.id, game.black.playerToken)
-        white.await<ServerMessage.GameStart>()
-        black.await<ServerMessage.GameStart>()
-    }
-
-    /** GameStart is sent twice when both players connect at the same moment, see issue 03. */
-    private fun TestSocket.nextReply(): ServerMessage = generateSequence { next() }.first { it != ServerMessage.GameStart }
-
-    /** The next message of both players is this move, so neither received anything in between. */
-    private fun assertStillPlayable() = play("e2e4", "e7e5")
-
-    private fun play(vararg moves: String) {
-        moves.forEachIndexed { index, move ->
-            (if (index % 2 == 0) white else black).sendMove(move)
-            listOf(white, black).forEach { assertEquals(move, assertIs<ServerMessage.Move>(it.nextReply()).movesUci.last()) }
-        }
+        players.white.sendMove("e2e4")
+        assertContains(players.white.expect<ServerMessage.Error>().message, "Game is over")
+        players.black.expectNothing()
     }
 }

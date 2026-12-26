@@ -79,7 +79,7 @@ The `:shared` module provides the shared contracts, engine abstraction, and doma
 - **`xyz.daaren.cheesse.api.GameOutcome`**: `GameStatus` (`WAITING`, `ACTIVE`, `FINISHED`), `GameEndReason` and `GameOutcome(winner, reason)`, where no winner means a draw. `ChessGameResult.toOutcome()` maps results on the board to it; resignation, timeout and abandonment only exist as outcomes.
 - **`xyz.daaren.cheesse.api.GameMoveMessage`**:
   - `ClientMessage`: Sealed class for inbound frames (`Move(moveUci: String)`).
-  - `ServerMessage`: Sealed class for outbound frames (`Move(fen: String, startFen: String?, movesUci: List<String>)`, `Error(message: String)`, `GameStart`).
+  - `ServerMessage`: Sealed class for outbound frames (`Move(fen: String, startFen: String?, movesUci: List<String>)`, `Error(message: String)`, `GameStart`, and since protocol version 2 `Snapshot(startFen, movesUci, outcome)` and `GameEnded(outcome)`). `Unknown` stands in for types of newer servers.
 
 ### 5.2.2 Whitebox `:server`
 
@@ -91,6 +91,8 @@ graph TD
         GC["GameController (REST)"]
         GEH["GameExceptionHandler (@RestControllerAdvice)"]
         WS["GameSessionWebSocketHandler (WebSocket)"]
+        COORD["GameSessionCoordinator"]
+        REG["GameConnectionRegistry"]
     end
 
     subgraph Domain Layer
@@ -110,8 +112,10 @@ graph TD
 
     GC --> GS
     GEH -.->|Intercepts exceptions from| GC
-    WS --> GS
-    WS --> GPS
+    WS --> COORD
+    COORD --> REG
+    COORD --> GS
+    COORD --> GPS
     GPS --> CEC
     GPS --> STORE
     GS --> STORE
@@ -123,7 +127,7 @@ graph TD
 
 - **`GameController`**: Spring WebFlux REST controller exposing `/games` endpoints. Methods are concise single expressions delegating directly to `GameService`.
 - **`GameExceptionHandler`**: `@RestControllerAdvice` converting domain exceptions into standardized HTTP responses (404 Not Found, 409 Conflict, 400 Bad Request).
-- **`GameSessionWebSocketHandler`**: WebSocket gateway managing concurrent socket sessions in `sessionsByGameId`. Delegates authentication to `GameService` and move execution to `GamePlayService`.
+- **`GameSessionWebSocketHandler`**, **`GameSessionCoordinator`**, **`GameConnectionRegistry`**: The WebSocket gateway, see 5.3.2. Authentication is delegated to `GameService` and move execution to `GamePlayService`.
 - **`GameService`**: Creates, joins and looks up games: transactional lobby creation, atomic player seat assignments and token authentication.
 - **`GamePlayService`**: Decides what a move does to a game, including rejecting moves in `WAITING` and `FINISHED` games.
 - **`GameStore`**: Loads games and saves changes with optimistic locking and bounded retries.
@@ -182,7 +186,7 @@ graph TD
   - `GameScreenModel`: Manages the interactive chessboard state, move legality calculation, turn enforcement, and piece capture diffing.
 - **Data & Services**:
   - `ChessServerService`: High-level networking facade for REST calls and WebSocket connection establishment.
-  - `GameSession`: Polymorphic abstraction (`isTurnAllowed`, `sendMove`, `updates`) with implementations `OfflineGameSession` (local game) and `MultiplayerGameSession` (online game).
+  - `GameSession`: Polymorphic abstraction (`isTurnAllowed`, `sendMove`, and `state` as a `StateFlow` of history, outcome and connection) with implementations `OfflineGameSession` (local game) and `MultiplayerGameSession` (online game). The latter folds every `ServerMessage` into its state, so screens that start observing late miss nothing.
   - `KodeinProvider`: Application dependency injection module binding singletons, providers, and factory view models.
 
 ---
@@ -207,13 +211,17 @@ suspend fun executeMove(player: AuthenticatedParticipant, moveUci: String): Move
 
 `GameStore.update` saves with optimistic locking (`games.version`). If another write got in between, it reloads the game and evaluates the change again, at most five times (ADR-009).
 
-### 5.3.2 `GameSessionWebSocketHandler` Connection Registry
+### 5.3.2 WebSocket Connections (`websocket/game/`)
 
-The WebSocket handler tracks active sessions per game using thread-safe data structures:
-- `sessionsByGameId = ConcurrentHashMap<Long, MutableSet<WebSocketSession>>()`
-- Upon session open: session is authenticated and added to `sessionsByGameId[gameId]`. If 2 sessions are active, `ServerMessage.GameStart` is broadcast.
-- Upon message arrival: `processMove` calls `gamePlayService.executeMove` and resolves the appropriate `SessionAction`:
-  - `SessionAction.Broadcast`: Send new board FEN and the full move history to all active sessions in the match.
-  - `SessionAction.Reply`: Send error notice back to the acting session only.
-  - `SessionAction.Close`: Terminate connection on unrecoverable violation (e.g. malformed JSON or invalid token).
-- Upon session close: The session is removed from `sessionsByGameId[gameId]`. If the set becomes empty, the game entry is evicted from memory.
+| Class | Responsibility |
+|---|---|
+| `GameSessionWebSocketHandler` | Lifetime of one socket: a reader for incoming text frames and a single writer that drains the outbound queue and then closes the socket. |
+| `GameSessionAuthenticator` | Turns the handshake (game id, `playerToken`, `protocolVersion`) into a `GameConnection`, or rejects it with a close status. |
+| `GameConnection` | Participant, protocol version and outbound queue. Any thread may call `send` and `close`. Messages that the client's version does not know are dropped here. |
+| `GameConnectionRegistry` | The connections of every game, in memory (see R-01). Knows which colors are connected and broadcasts to a game. |
+| `GameSessionCoordinator` | Reacts to connects, messages and disconnects, and decides who is told what. |
+| `GameLocks` | Handles the events of one game one after the other, so messages arrive in the order in which the changes were saved. |
+
+- On connect, the player receives a `Snapshot`. If both colors are connected, `GameStart` is broadcast. Two connections of the same player do not start a game.
+- A successful move is broadcast as `Move`, followed by `GameEnded` if it finished the game. A rejected move is answered with `Error` to the sender only.
+- Malformed JSON and unknown message types close the connection.

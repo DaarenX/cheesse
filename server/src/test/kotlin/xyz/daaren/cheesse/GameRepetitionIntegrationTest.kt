@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import xyz.daaren.cheesse.api.GameColorPreference
 import xyz.daaren.cheesse.api.GameEndReason
 import xyz.daaren.cheesse.api.GameOutcome
+import xyz.daaren.cheesse.api.ServerMessage
 import xyz.daaren.cheesse.domain.game.AuthenticatedParticipant
 import xyz.daaren.cheesse.domain.game.CreatedGame
 import xyz.daaren.cheesse.domain.game.GamePlayService
@@ -12,9 +13,9 @@ import xyz.daaren.cheesse.domain.game.GameService
 import xyz.daaren.cheesse.domain.game.JoinedGame
 import xyz.daaren.cheesse.domain.game.MoveExecutionResult
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.test.assertTrue
 
 class GameRepetitionIntegrationTest : ServerIntegrationTest() {
     // The start position occurs for the third time after the last move.
@@ -53,9 +54,8 @@ class GameRepetitionIntegrationTest : ServerIntegrationTest() {
 
         val white = connect(created.gameId, created.playerToken.toString())
         white.sendMove("e2e4")
-        val reply = white.nextText()
 
-        assertTrue(reply.contains("Game is over"), reply)
+        assertContains(white.await<ServerMessage.Error>().message, "Game is over")
         assertEquals(knightShuffle, runBlocking { gameService.getGame(joined.gameId).history.movesUci })
     }
 

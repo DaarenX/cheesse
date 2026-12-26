@@ -2,6 +2,10 @@ package xyz.daaren.cheesse.api
 
 import kotlinx.serialization.Serializable
 
+/**
+ * Clients may only send types other than [Move] after they have received a [ServerMessage.Snapshot].
+ * Older servers close the connection on types they do not know.
+ */
 @Serializable
 sealed class ClientMessage {
     @Serializable
@@ -10,6 +14,7 @@ sealed class ClientMessage {
     ) : ClientMessage()
 }
 
+/** The class names are part of the protocol, so do not move or rename existing messages. */
 @Serializable
 sealed class ServerMessage {
     /**
@@ -30,4 +35,22 @@ sealed class ServerMessage {
 
     @Serializable
     data object GameStart : ServerMessage()
+
+    /** Protocol version 2. The complete game, sent first to every connecting player. */
+    @Serializable
+    data class Snapshot(
+        val startFen: String,
+        val movesUci: List<String>,
+        val outcome: GameOutcome? = null,
+    ) : ServerMessage()
+
+    /** Protocol version 2. Sent once when the game finishes, after the final [Move] if there was one. */
+    @Serializable
+    data class GameEnded(
+        val outcome: GameOutcome,
+    ) : ServerMessage()
+
+    /** Stands in for message types of newer servers. It is never sent. */
+    @Serializable
+    data object Unknown : ServerMessage()
 }

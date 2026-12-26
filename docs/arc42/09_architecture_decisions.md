@@ -137,3 +137,20 @@ This section records significant architectural decisions (ADRs) made in Cheesse,
   - *Positive*: Results that are not on the board can be stored, and old games can be found by age.
   - *Negative*: Custom update queries must maintain `status`, `updated_at` and `version` themselves.
   - *Negative*: Games that ended before the migration are stored as `ACTIVE` until someone tries to move or the cleanup job replays them.
+
+---
+
+## ADR-010: Version the WebSocket Protocol
+
+- **Status**: Accepted
+- **Date**: 2026-12-26
+- **Context**: Reconnecting, resigning, clocks and presence need new messages. `ServerMessage` is a sealed class, so a client that receives an unknown `type` fails to decode it and loses the connection. An unknown `ClientMessage` makes the server close the connection. Web clients are cached and can be older than the server, and self-hosted servers can be older than the web client.
+- **Options Considered**:
+  1. Only ever add optional fields to existing messages: compatible, but new events would have to be squeezed into `Move`.
+  2. A new endpoint per protocol version: a clean separation, but two handlers would have to share the games and their connections.
+  3. The client announces its version as a query parameter, and the server filters what it sends.
+- **Decision**: Use option 3. `protocolVersion=2` is part of the WebSocket URL, and a missing value means version 1. Every `ServerMessage` type declares the version that introduced it, and `GameConnection` drops newer types. From now on clients map unknown types to `ServerMessage.Unknown`. The `Snapshot` that every version 2 connection receives first proves to the client that the server speaks version 2; before that it only sends `Move`.
+- **Consequences**:
+  - *Positive*: Old and new clients can play against each other on the same server.
+  - *Positive*: A (re)connecting client always receives the complete game.
+  - *Negative*: Version 1 clients are not told about endings that are not on the board, such as a resignation. Their next move is answered with an error.

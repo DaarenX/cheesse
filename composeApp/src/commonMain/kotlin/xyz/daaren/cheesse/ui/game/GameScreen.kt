@@ -23,10 +23,10 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import cheesse.composeapp.generated.resources.Res
 import cheesse.composeapp.generated.resources.screen_rotation_alt
 import org.jetbrains.compose.resources.painterResource
+import xyz.daaren.cheesse.api.GameOutcome
 import xyz.daaren.cheesse.api.PlayerColor
 import xyz.daaren.cheesse.data.GameSession
 import xyz.daaren.cheesse.data.OfflineGameSession
-import xyz.daaren.cheesse.domain.chess.ChessGameResult
 import xyz.daaren.cheesse.ui.components.CheeseHolesBackground
 import xyz.daaren.cheesse.ui.components.CheesseTopBar
 
@@ -41,7 +41,7 @@ class GameScreen(
         var boardRotation by remember { mutableStateOf(gameSession.playerColor) }
         val isOffline = gameSession is OfflineGameSession
 
-        GameOverPrompt(gameState.gameResult, onBackToMenu = { navigator.pop() })
+        GameOverPrompt(gameState.outcome, onBackToMenu = { navigator.pop() })
         Box {
             CheeseHolesBackground()
             Scaffold(
@@ -61,13 +61,13 @@ class GameScreen(
 
 @Composable
 private fun GameOverPrompt(
-    gameResult: ChessGameResult,
+    outcome: GameOutcome?,
     onBackToMenu: () -> Unit,
 ) {
     var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(gameResult) { visible = gameResult.isOver }
-    if (visible) {
-        GameOverDialog(gameResult, onBackToMenu, onDismiss = { visible = false })
+    LaunchedEffect(outcome) { visible = outcome != null }
+    if (visible && outcome != null) {
+        GameOverDialog(outcome, onBackToMenu, onDismiss = { visible = false })
     }
 }
 

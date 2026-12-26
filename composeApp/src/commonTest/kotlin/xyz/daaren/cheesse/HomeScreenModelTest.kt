@@ -5,7 +5,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -14,7 +13,6 @@ import xyz.daaren.cheesse.api.CreateGameResponse
 import xyz.daaren.cheesse.api.GameColorPreference
 import xyz.daaren.cheesse.api.JoinGameResponse
 import xyz.daaren.cheesse.api.PlayerColor
-import xyz.daaren.cheesse.api.ServerMessage
 import xyz.daaren.cheesse.data.ChessServerService
 import xyz.daaren.cheesse.data.GameSessionConnection
 import xyz.daaren.cheesse.ui.menu.HomeScreenModel
@@ -59,18 +57,14 @@ class HomeScreenModelTest {
     @Test
     fun `connection failure while waiting for opponent shows error and leaves lobby`() =
         runTest {
-            val failingConnection =
-                GameSessionConnection(
-                    updates = flow<ServerMessage> { throw IllegalStateException("Connection lost") },
-                    sendMove = {},
-                )
+            val failingConnection = FakeGameSessionConnection().apply { fail(IllegalStateException("Connection lost")) }
             val screenModel = HomeScreenModel(FakeChessServerService(failingConnection))
 
             screenModel.createGame(GameColorPreference.RANDOM)
 
             // screenModelScope runs on Voyager's platform dispatcher, which setMain does not replace on Wasm
             val state = screenModel.uiState.first { it.errorMessage != null }
-            assertEquals("Connection lost", state.errorMessage)
+            assertEquals("Lost connection while waiting for opponent", state.errorMessage)
             assertNull(state.waitingLobby)
             assertFalse(state.isLoading)
         }

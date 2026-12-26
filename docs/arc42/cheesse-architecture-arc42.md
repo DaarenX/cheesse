@@ -182,7 +182,7 @@ graph LR
     ClientApp -->|HTTP POST /games JSON| Backend
     ClientApp -->|HTTP POST /games/join JSON| Backend
     ClientApp -->|HTTP GET /games/{id} JSON| Backend
-    ClientApp <-->|WebSocket ws://:8080/ws/game-session/{id}?playerToken={token} JSON| Backend
+    ClientApp <-->|WebSocket ws://:8080/ws/game-session/{id}?playerToken={token}&protocolVersion=2 JSON| Backend
     Backend <-->|R2DBC TCP Port 5432 Reactive SQL| DB
 ```
 
@@ -198,13 +198,16 @@ graph LR
 
 #### 2. Real-Time Protocol (WebSocket, Port 8080)
 
-- **URI**: `/ws/game-session/{id}?playerToken={playerToken}`
+- **URI**: `/ws/game-session/{id}?playerToken={playerToken}&protocolVersion=2`
+- **Versioning**: A missing `protocolVersion` means version 1. The server never sends version 2 message types to version 1 connections, and clients ignore types they do not know (ADR-010).
 - **Authentication**: Validated at connection handshake. The query parameter `playerToken` must match the stored UUID for either the white seat or black seat for `id`. If mismatched or missing, the server closes the session with status `1008 POLICY_VIOLATION`.
 - **Client to Server Messages (`ClientMessage`)**:
   - `{"type": "xyz.daaren.cheesse.api.ClientMessage.Move", "moveUci": "e2e4"}`
 - **Server to Client Messages (`ServerMessage`)**:
-  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.GameStart"}`: Broadcast once both player sessions are active.
+  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.GameStart"}`: Broadcast whenever a player connects and both colors are connected.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Move", "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1", "startFen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "movesUci": ["e2e4"]}`: Broadcast after a valid move, carrying the full move history.
+  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Snapshot", "startFen": "...", "movesUci": ["e2e4"], "outcome": null}` (version 2): The complete game, always the first message on a connection. Version 1 connections to a game with moves receive a `Move` with the full history instead.
+  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.GameEnded", "outcome": {"winner": "BLACK", "reason": "CHECKMATE"}}` (version 2): Broadcast when the game finishes, after the final `Move`. `winner` is `null` for a draw.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Error", "message": "It is not your turn"}`: Unicast reply on illegal action (also `Illegal move: ...`, `Waiting for an opponent to join` and `Game is over: ...`).
 
 #### 3. Database Interface (R2DBC, Port 5432)
@@ -350,7 +353,7 @@ The `:shared` module provides the shared contracts, engine abstraction, and doma
 - **`xyz.daaren.cheesse.api.GameOutcome`**: `GameStatus` (`WAITING`, `ACTIVE`, `FINISHED`), `GameEndReason` and `GameOutcome(winner, reason)`, where no winner means a draw. `ChessGameResult.toOutcome()` maps results on the board to it; resignation, timeout and abandonment only exist as outcomes.
 - **`xyz.daaren.cheesse.api.GameMoveMessage`**:
   - `ClientMessage`: Sealed class for inbound frames (`Move(moveUci: String)`).
-  - `ServerMessage`: Sealed class for outbound frames (`Move(fen: String, startFen: String?, movesUci: List<String>)`, `Error(message: String)`, `GameStart`).
+  - `ServerMessage`: Sealed class for outbound frames (`Move(fen: String, startFen: String?, movesUci: List<String>)`, `Error(message: String)`, `GameStart`, and since protocol version 2 `Snapshot(startFen, movesUci, outcome)` and `GameEnded(outcome)`). `Unknown` stands in for types of newer servers.
 
 ### 5.2.2 Whitebox `:server`
 
@@ -362,6 +365,8 @@ graph TD
         GC["GameController (REST)"]
         GEH["GameExceptionHandler (@RestControllerAdvice)"]
         WS["GameSessionWebSocketHandler (WebSocket)"]
+        COORD["GameSessionCoordinator"]
+        REG["GameConnectionRegistry"]
     end
 
     subgraph Domain Layer
@@ -381,8 +386,10 @@ graph TD
 
     GC --> GS
     GEH -.->|Intercepts exceptions from| GC
-    WS --> GS
-    WS --> GPS
+    WS --> COORD
+    COORD --> REG
+    COORD --> GS
+    COORD --> GPS
     GPS --> CEC
     GPS --> STORE
     GS --> STORE
@@ -394,7 +401,7 @@ graph TD
 
 - **`GameController`**: Spring WebFlux REST controller exposing `/games` endpoints. Methods are concise single expressions delegating directly to `GameService`.
 - **`GameExceptionHandler`**: `@RestControllerAdvice` converting domain exceptions into standardized HTTP responses (404 Not Found, 409 Conflict, 400 Bad Request).
-- **`GameSessionWebSocketHandler`**: WebSocket gateway managing concurrent socket sessions in `sessionsByGameId`. Delegates authentication to `GameService` and move execution to `GamePlayService`.
+- **`GameSessionWebSocketHandler`**, **`GameSessionCoordinator`**, **`GameConnectionRegistry`**: The WebSocket gateway, see 5.3.2. Authentication is delegated to `GameService` and move execution to `GamePlayService`.
 - **`GameService`**: Creates, joins and looks up games: transactional lobby creation, atomic player seat assignments and token authentication.
 - **`GamePlayService`**: Decides what a move does to a game, including rejecting moves in `WAITING` and `FINISHED` games.
 - **`GameStore`**: Loads games and saves changes with optimistic locking and bounded retries.
@@ -453,7 +460,7 @@ graph TD
   - `GameScreenModel`: Manages the interactive chessboard state, move legality calculation, turn enforcement, and piece capture diffing.
 - **Data & Services**:
   - `ChessServerService`: High-level networking facade for REST calls and WebSocket connection establishment.
-  - `GameSession`: Polymorphic abstraction (`isTurnAllowed`, `sendMove`, `updates`) with implementations `OfflineGameSession` (local game) and `MultiplayerGameSession` (online game).
+  - `GameSession`: Polymorphic abstraction (`isTurnAllowed`, `sendMove`, and `state` as a `StateFlow` of history, outcome and connection) with implementations `OfflineGameSession` (local game) and `MultiplayerGameSession` (online game). The latter folds every `ServerMessage` into its state, so screens that start observing late miss nothing.
   - `KodeinProvider`: Application dependency injection module binding singletons, providers, and factory view models.
 
 ---
@@ -478,16 +485,20 @@ suspend fun executeMove(player: AuthenticatedParticipant, moveUci: String): Move
 
 `GameStore.update` saves with optimistic locking (`games.version`). If another write got in between, it reloads the game and evaluates the change again, at most five times (ADR-009).
 
-### 5.3.2 `GameSessionWebSocketHandler` Connection Registry
+### 5.3.2 WebSocket Connections (`websocket/game/`)
 
-The WebSocket handler tracks active sessions per game using thread-safe data structures:
-- `sessionsByGameId = ConcurrentHashMap<Long, MutableSet<WebSocketSession>>()`
-- Upon session open: session is authenticated and added to `sessionsByGameId[gameId]`. If 2 sessions are active, `ServerMessage.GameStart` is broadcast.
-- Upon message arrival: `processMove` calls `gamePlayService.executeMove` and resolves the appropriate `SessionAction`:
-  - `SessionAction.Broadcast`: Send new board FEN and the full move history to all active sessions in the match.
-  - `SessionAction.Reply`: Send error notice back to the acting session only.
-  - `SessionAction.Close`: Terminate connection on unrecoverable violation (e.g. malformed JSON or invalid token).
-- Upon session close: The session is removed from `sessionsByGameId[gameId]`. If the set becomes empty, the game entry is evicted from memory.
+| Class | Responsibility |
+|---|---|
+| `GameSessionWebSocketHandler` | Lifetime of one socket: a reader for incoming text frames and a single writer that drains the outbound queue and then closes the socket. |
+| `GameSessionAuthenticator` | Turns the handshake (game id, `playerToken`, `protocolVersion`) into a `GameConnection`, or rejects it with a close status. |
+| `GameConnection` | Participant, protocol version and outbound queue. Any thread may call `send` and `close`. Messages that the client's version does not know are dropped here. |
+| `GameConnectionRegistry` | The connections of every game, in memory (see R-01). Knows which colors are connected and broadcasts to a game. |
+| `GameSessionCoordinator` | Reacts to connects, messages and disconnects, and decides who is told what. |
+| `GameLocks` | Handles the events of one game one after the other, so messages arrive in the order in which the changes were saved. |
+
+- On connect, the player receives a `Snapshot`. If both colors are connected, `GameStart` is broadcast. Two connections of the same player do not start a game.
+- A successful move is broadcast as `Move`, followed by `GameEnded` if it finished the game. A rejected move is answered with `Error` to the sender only.
+- Malformed JSON and unknown message types close the connection.
 # 6. Runtime View
 
 The runtime view explains the dynamic behavior and interactions between Cheesse's building blocks during primary operating scenarios.
@@ -524,10 +535,11 @@ sequenceDiagram
     Backend-->>Service: 201 Created (CreateGameResponse)
     Service-->>Model: CreateGameResponse
     Model->>Service: connectToGameSession(gameId, playerToken)
-    Service->>WSHandler: WebSocket Connect /ws/game-session/{id}?playerToken={token}
+    Service->>WSHandler: WebSocket Connect /ws/game-session/{id}?playerToken={token}&protocolVersion=2
     WSHandler->>GS: authenticateParticipant(gameId, playerToken)
     GS-->>WSHandler: AuthenticatedParticipant
-    WSHandler->>WSHandler: Register session in sessionsByGameId[gameId]
+    WSHandler->>WSHandler: Register connection
+    WSHandler-->>Service: ServerMessage.Snapshot (no moves yet)
     Model->>UI: Update HomeUiState(waitingLobby = WaitingLobby(joinToken))
     UI-->>Host: Displays "Share this join token: <UUID>"
 ```
@@ -564,10 +576,10 @@ sequenceDiagram
     Backend-->>GuestService: 200 OK (JoinGameResponse)
     GuestService-->>GuestModel: JoinGameResponse
     GuestModel->>GuestService: connectToGameSession(gameId, playerToken)
-    GuestService->>WSHandler: WebSocket Connect /ws/game-session/{id}?playerToken={token}
-    WSHandler->>WSHandler: Register Guest session in sessionsByGameId[gameId]
-    WSHandler->>WSHandler: notifyGameStartIfReady(gameId)
-    Note over WSHandler: activeSessions == 2 & both players assigned
+    GuestService->>WSHandler: WebSocket Connect /ws/game-session/{id}?playerToken={token}&protocolVersion=2
+    WSHandler->>WSHandler: Register Guest connection
+    WSHandler-->>GuestService: ServerMessage.Snapshot
+    Note over WSHandler: Both colors are connected
     WSHandler-->>HostService: WebSocket Broadcast: ServerMessage.GameStart
     WSHandler-->>GuestService: WebSocket Broadcast: ServerMessage.GameStart
     HostService-->>GuestModel: gameStartEvents.emit(MultiplayerGameSession)
@@ -613,8 +625,9 @@ sequenceDiagram
     GS-->>WSHandler: MoveExecutionResult.Success(savedGame)
     WSHandler-->>Session: WebSocket Broadcast: ServerMessage.Move(newFen, startFen, movesUci)
     WSHandler-->>OpponentSession: WebSocket Broadcast: ServerMessage.Move(newFen, startFen, movesUci)
-    Session->>Model: updates Flow emits ChessGameHistory
-    OpponentSession->>Model: updates Flow emits ChessGameHistory
+    Session->>Model: state emits the confirmed history
+    OpponentSession->>Model: state emits the confirmed history
+    Note over WSHandler: If the move finished the game, ServerMessage.GameEnded(outcome) follows
     Model->>UI: Renders updated piece positions, highlights, and flips turn
 ```
 
@@ -631,7 +644,7 @@ For local offline gameplay, no network activity occurs:
    - `GameScreenModel.makeMove(moveUci)` invokes `OfflineGameSession.sendMove(moveUci)`.
    - `OfflineGameSession.isTurnAllowed(color)` returns `true` regardless of turn color.
    - `chessEngineAdapter.applyMove(currentHistory, moveUci)` evaluates legality locally.
-   - On success, `_updates.emit(result.history)` triggers recomposition on `GameScreen`.
+   - On success, the new `GameSessionState` triggers recomposition on `GameScreen`.
 # 7. Deployment View
 
 The deployment view describes the technical infrastructure, target platforms, container topologies, and distribution channels for Cheesse.
@@ -735,11 +748,26 @@ sealed class ServerMessage {
 
     @Serializable
     data object GameStart : ServerMessage()
+
+    // Since protocol version 2
+    @Serializable
+    data class Snapshot(val startFen: String, val movesUci: List<String>, val outcome: GameOutcome? = null) : ServerMessage()
+
+    @Serializable
+    data class GameEnded(val outcome: GameOutcome) : ServerMessage()
+
+    @Serializable
+    data object Unknown : ServerMessage() // never sent
 }
 ```
 
 - **Compile-Time Safety**: Sealed hierarchies ensure exhaustive handling on both client and server.
-- **Backwards Compatibility**: Unknown JSON properties are ignored via `ignoreUnknownKeys = true`.
+- **Backwards Compatibility** (ADR-010): Web clients can be older than the server.
+  - New optional fields can be added at any time: unknown JSON properties are ignored via `ignoreUnknownKeys = true`.
+  - New `ServerMessage` types need a protocol version. `GameConnection` drops messages that are newer than the version announced by the client, and an exhaustive `when` forces every new type to declare its version.
+  - Clients decode unknown types to `ServerMessage.Unknown` and ignore them.
+  - Clients send `ClientMessage` types other than `Move` only after a `Snapshot`, because older servers close the connection on unknown types.
+  - The type names are the fully qualified class names, so message classes must not be moved or renamed. `MessageFormatTest` checks the exact JSON.
 
 ---
 
@@ -753,8 +781,9 @@ graph LR
         UserInput["User Gesture"] --> ScreenModelScope["ScreenModel CoroutineScope"]
         ScreenModelScope --> ChannelOut["Channel<ClientMessage>"]
         ChannelOut --> KtorWS["Ktor WebSocket Client"]
-        KtorWS --> SharedFlowUpdates["MutableSharedFlow<ServerMessage>"]
-        SharedFlowUpdates --> StateFlowUI["StateFlow<GameState>"]
+        KtorWS --> Incoming["Channel<ServerMessage>"]
+        Incoming --> SessionState["StateFlow<GameSessionState>"]
+        SessionState --> StateFlowUI["StateFlow<GameState>"]
     end
 
     subgraph Server Concurrency
@@ -762,10 +791,13 @@ graph LR
         WebFluxFilter --> WSHandler["GameSessionWebSocketHandler (Mono / Flux)"]
         WSHandler --> MonoCoroutines["Kotlin Coroutines (mono { ... })"]
         MonoCoroutines --> R2DBC["Spring Data R2DBC (Non-blocking Driver)"]
+        MonoCoroutines --> Queue["Outbound queue per connection"]
+        Queue --> Netty
     end
 ```
 
 - **Project Reactor & Coroutines Bridge**: Server uses `kotlinx-coroutines-reactor` (`mono { ... }`) to seamlessly interoperate between Project Reactor reactive types (`Mono`, `Flux`) and idiomatic Kotlin suspending functions.
+- **One Writer per Connection**: Broadcasts, replies and timers only add to the queue of a `GameConnection`. A single coroutine drains it, so sends never overlap on a session.
 - **Client Reactive Flows**: State is propagated reactively to the UI using `StateFlow` (for current state snapshot) and `SharedFlow` (for event streams).
 
 ---
@@ -821,10 +853,10 @@ class GameExceptionHandler {
 }
 ```
 
-### 8.4.2 WebSocket Layer (`SessionAction`)
+### 8.4.2 WebSocket Layer (`GameSessionCoordinator`)
 
 WebSocket errors are segregated into recoverable and unrecoverable failures:
-- **Recoverable (Turn or Move Violation, Game Already Over)**: Emits `SessionAction.Reply(ServerMessage.Error("It is not your turn"))` (or `"Illegal move: ..."`, `"Waiting for an opponent to join"`, `"Game is over: ..."`).
+- **Recoverable (Turn or Move Violation, Game Already Over)**: Replies to the sender with `ServerMessage.Error("It is not your turn")` (or `"Illegal move: ..."`, `"Waiting for an opponent to join"`, `"Game is over: ..."`).
 - **Unrecoverable (Auth Failure / Malformed JSON)**: Closes connection with standard WebSocket close codes (`1008 POLICY_VIOLATION` for auth, `1007 BAD_DATA` for malformed JSON).
 
 ---
@@ -1033,6 +1065,23 @@ This section records significant architectural decisions (ADRs) made in Cheesse,
   - *Positive*: Results that are not on the board can be stored, and old games can be found by age.
   - *Negative*: Custom update queries must maintain `status`, `updated_at` and `version` themselves.
   - *Negative*: Games that ended before the migration are stored as `ACTIVE` until someone tries to move or the cleanup job replays them.
+
+---
+
+## ADR-010: Version the WebSocket Protocol
+
+- **Status**: Accepted
+- **Date**: 2026-12-26
+- **Context**: Reconnecting, resigning, clocks and presence need new messages. `ServerMessage` is a sealed class, so a client that receives an unknown `type` fails to decode it and loses the connection. An unknown `ClientMessage` makes the server close the connection. Web clients are cached and can be older than the server, and self-hosted servers can be older than the web client.
+- **Options Considered**:
+  1. Only ever add optional fields to existing messages: compatible, but new events would have to be squeezed into `Move`.
+  2. A new endpoint per protocol version: a clean separation, but two handlers would have to share the games and their connections.
+  3. The client announces its version as a query parameter, and the server filters what it sends.
+- **Decision**: Use option 3. `protocolVersion=2` is part of the WebSocket URL, and a missing value means version 1. Every `ServerMessage` type declares the version that introduced it, and `GameConnection` drops newer types. From now on clients map unknown types to `ServerMessage.Unknown`. The `Snapshot` that every version 2 connection receives first proves to the client that the server speaks version 2; before that it only sends `Move`.
+- **Consequences**:
+  - *Positive*: Old and new clients can play against each other on the same server.
+  - *Positive*: A (re)connecting client always receives the complete game.
+  - *Negative*: Version 1 clients are not told about endings that are not on the board, such as a resignation. Their next move is answered with an error.
 # 10. Quality Requirements
 
 This section details the quality tree and concrete quality scenarios evaluating how Cheesse satisfies its primary non-functional requirements.
@@ -1090,7 +1139,7 @@ This section outlines known technical risks, architectural trade-offs, and track
 
 | Risk ID | Risk Title | Severity | Impact | Mitigation Strategy |
 |---|---|---|---|---|
-| **R-01** | **In-Memory Session Registry (Horizontal Scaling Limit)** | Medium | `GameSessionWebSocketHandler` keeps WebSocket sessions in an in-memory `ConcurrentHashMap<Long, MutableSet<WebSocketSession>>`. If the backend is scaled horizontally across multiple instances behind a load balancer, two players in the same game connected to different backend instances cannot exchange messages. | Introduce a Redis Pub/Sub or RabbitMQ messaging broker to distribute WebSocket broadcasts across multiple backend nodes. |
+| **R-01** | **In-Memory Session Registry (Horizontal Scaling Limit)** | Medium | `GameConnectionRegistry` keeps WebSocket connections in memory, and `GameLocks` orders the messages of a game in memory. If the backend is scaled horizontally across multiple instances behind a load balancer, two players in the same game connected to different backend instances cannot exchange messages. | Introduce a Redis Pub/Sub or RabbitMQ messaging broker to distribute WebSocket broadcasts across multiple backend nodes. |
 | **R-02** | **Threefold Repetition Detection via FEN Alone** | Resolved | A FEN string does not capture earlier positions, so threefold repetition was never detected. | Resolved by ADR-007: games persist `start_fen` + `move_history` and the adapter replays the full history. Games started before the migration only count repetitions from the position they had at migration time. |
 | **R-05** | **Full History Replay per Move** | Low | Every `applyMove` / `getBoardState` call replays the entire game, so cost grows linearly with game length. Measured on the desktop JVM, `applyMove` takes about 0.3 ms at ply 80 and 1.5 ms at ply 300. | If profiling shows a problem, cache a live `ChessGame` per game session inside the adapter layer. |
 | **R-03** | **Unbounded Database Growth from Abandoned Lobbies** | Medium | When users create games but never share the `joinToken`, or when players abandon games midway through, entries remain in the `games` table indefinitely. | Implement a background scheduled cleanup job (`@Scheduled`) to evict or archive inactive games older than 24 hours. |
