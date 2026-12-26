@@ -4,6 +4,7 @@ import cafe.adriel.voyager.core.model.ScreenModel
 import kotlinx.coroutines.flow.StateFlow
 import xyz.daaren.cheesse.api.GameOutcome
 import xyz.daaren.cheesse.api.PlayerColor
+import xyz.daaren.cheesse.data.ConnectionState
 import xyz.daaren.cheesse.domain.chess.ChessMove
 import xyz.daaren.cheesse.domain.chess.ChessPiece
 import xyz.daaren.cheesse.domain.chess.ChessSquare
@@ -21,5 +22,6 @@ interface GameScreenModelApi : ScreenModel {
         val outcome: GameOutcome? = null,
         val lastMove: ChessMove? = null,
         val checkedKingSquare: ChessSquare? = null,
+        val connection: ConnectionState = ConnectionState.Connected,
     )
 }

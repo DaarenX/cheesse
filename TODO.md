@@ -18,7 +18,7 @@ Work through these in order.
 - [x] [02: Persist game status and result](issues/02-persist-game-status.md)
 - [x] [03: Make the WebSocket protocol extensible and send a snapshot on connect](issues/03-extensible-websocket-protocol.md) (needs 02)
 - [x] [04: Close the WebSocket when leaving a lobby or game](issues/04-close-websocket-on-cancel.md)
-- [ ] [05: Reconnect the client automatically](issues/05-client-reconnection.md) (needs 03, 04)
+- [x] [05: Reconnect the client automatically](issues/05-client-reconnection.md) (needs 03, 04)
 - [ ] [06: Handle disconnected players: notice, then forfeit](issues/06-disconnect-handling.md) (needs 02, 03, 05)
 - [ ] [07: Resign an online game](issues/07-resigning.md) (needs 02, 03)
 - [ ] [08: Time controls: server clock](issues/08-time-control-server.md) (needs 02, 03)

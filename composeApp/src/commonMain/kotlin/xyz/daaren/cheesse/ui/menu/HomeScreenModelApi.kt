@@ -30,6 +30,6 @@ interface HomeScreenModelApi : ScreenModel {
         val gameId: Long,
         val playerToken: String,
         val joinToken: String,
-        val isOpponentConnected: Boolean = false,
+        val isReconnecting: Boolean = false,
     )
 }

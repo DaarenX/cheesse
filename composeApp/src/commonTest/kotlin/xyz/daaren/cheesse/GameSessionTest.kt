@@ -99,13 +99,6 @@ class GameSessionTest {
             assertEquals(listOf("e2e4"), session.state.value.history.movesUci)
         }
 
-    @Test
-    fun `closing the session closes the connection`() =
-        runTest {
-            multiplayerSession().close()
-            assertTrue(connection.isClosed)
-        }
-
     private fun TestScope.multiplayerSession() =
         MultiplayerGameSession(PlayerColor.WHITE, connection, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
 }

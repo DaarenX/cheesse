@@ -13,6 +13,8 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import xyz.daaren.cheesse.api.GameColorPreference
 import xyz.daaren.cheesse.api.ServerMessage
+import xyz.daaren.cheesse.data.ConnectionCloseReason
+import xyz.daaren.cheesse.data.ConnectionState
 import xyz.daaren.cheesse.ui.menu.HomeScreenModel
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -43,7 +45,7 @@ class HomeScreenModelTest {
     @Test
     fun `connection failure while waiting for opponent shows error and leaves lobby`() =
         runTest {
-            connection.fail(IllegalStateException("Connection lost"))
+            connection.state.value = ConnectionState.Closed(ConnectionCloseReason.REJECTED)
 
             screenModel.createGame(GameColorPreference.RANDOM)
 
@@ -51,6 +53,30 @@ class HomeScreenModelTest {
             assertEquals("Lost connection while waiting for opponent", state.errorMessage)
             assertNull(state.waitingLobby)
             assertFalse(state.isLoading)
+        }
+
+    @Test
+    fun `failing to connect leaves the loading state with an error`() =
+        runTest {
+            server.connecting = CompletableDeferred<Unit>().apply { completeExceptionally(IllegalStateException("No route")) }
+
+            screenModel.joinGame("join")
+
+            val state = screenModel.uiState.first { it.errorMessage != null }
+            assertEquals("No route", state.errorMessage)
+            assertFalse(state.isLoading)
+        }
+
+    @Test
+    fun `the lobby shows that it is reconnecting`() =
+        runTest {
+            openLobby()
+
+            connection.state.value = ConnectionState.Reconnecting
+            screenModel.uiState.first { it.waitingLobby?.isReconnecting == true }
+
+            connection.state.value = ConnectionState.Connected
+            screenModel.uiState.first { it.waitingLobby?.isReconnecting == false }
         }
 
     @Test

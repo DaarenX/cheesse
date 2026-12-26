@@ -155,6 +155,7 @@ graph TD
     subgraph Data & Networking
         CSS["ChessServerService / ChessServerServiceImpl"]
         GSession["GameSession (Offline / Multiplayer)"]
+        RGC["ReconnectingGameConnection"]
         HCM["HttpClientManager (createHttpClient)"]
     end
 
@@ -165,6 +166,8 @@ graph TD
     HSM --> GSession
     GSM --> GSession
     SVM --> CSS
+    GSession --> RGC
+    CSS --> RGC
     CSS --> HCM
 ```
 
@@ -186,7 +189,8 @@ graph TD
   - `GameScreenModel`: Manages the interactive chessboard state, move legality calculation, turn enforcement, and piece capture diffing.
 - **Data & Services**:
   - `ChessServerService`: High-level networking facade for REST calls and WebSocket connection establishment.
-  - `GameSession`: Polymorphic abstraction (`isTurnAllowed`, `sendMove`, and `state` as a `StateFlow` of history, outcome and connection) with implementations `OfflineGameSession` (local game) and `MultiplayerGameSession` (online game). The latter folds every `ServerMessage` into its state, so screens that start observing late miss nothing.
+  - `GameSession`: Polymorphic abstraction (`isTurnAllowed`, `sendMove`, and `state` as a `StateFlow` of history, outcome and connection) with implementations `OfflineGameSession` (local game) and `MultiplayerGameSession` (online game). The latter folds every `ServerMessage` into its state, so screens that start observing late miss nothing. It shows a move before the server confirms it and takes it back when the server answers with `Error`.
+  - `GameSessionConnection`: The connection of an online game: `messages`, `send`, `close` and `state` (`Connecting`, `Connected`, `Reconnecting`, `Closed(reason)`). `ReconnectingGameConnection` implements it on top of a `GameSocketConnector` (one connection attempt, implemented with Ktor by `KtorGameSocketConnector`) and `ReconnectBackoff` (the waiting times), so the retry behaviour is tested without a network.
   - `KodeinProvider`: Application dependency injection module binding singletons, providers, and factory view models.
 
 ---

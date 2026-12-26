@@ -4,12 +4,14 @@ import io.ktor.client.HttpClient
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.pingInterval
 import io.ktor.serialization.kotlinx.KotlinxWebsocketSerializationConverter
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 import xyz.daaren.cheesse.api.ServerMessage
+import kotlin.time.Duration.Companion.seconds
 
 val clientJson =
     Json {
@@ -32,6 +34,8 @@ fun createHttpClient(baseUrl: String) =
             json(clientJson)
         }
         install(WebSockets) {
+            // Detects connections that died silently. Browsers cannot send pings and ignore the setting.
+            pingInterval = 20.seconds
             contentConverter = KotlinxWebsocketSerializationConverter(clientJson)
         }
         defaultRequest {

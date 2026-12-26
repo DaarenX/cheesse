@@ -429,6 +429,7 @@ graph TD
     subgraph Data & Networking
         CSS["ChessServerService / ChessServerServiceImpl"]
         GSession["GameSession (Offline / Multiplayer)"]
+        RGC["ReconnectingGameConnection"]
         HCM["HttpClientManager (createHttpClient)"]
     end
 
@@ -439,6 +440,8 @@ graph TD
     HSM --> GSession
     GSM --> GSession
     SVM --> CSS
+    GSession --> RGC
+    CSS --> RGC
     CSS --> HCM
 ```
 
@@ -460,7 +463,8 @@ graph TD
   - `GameScreenModel`: Manages the interactive chessboard state, move legality calculation, turn enforcement, and piece capture diffing.
 - **Data & Services**:
   - `ChessServerService`: High-level networking facade for REST calls and WebSocket connection establishment.
-  - `GameSession`: Polymorphic abstraction (`isTurnAllowed`, `sendMove`, and `state` as a `StateFlow` of history, outcome and connection) with implementations `OfflineGameSession` (local game) and `MultiplayerGameSession` (online game). The latter folds every `ServerMessage` into its state, so screens that start observing late miss nothing.
+  - `GameSession`: Polymorphic abstraction (`isTurnAllowed`, `sendMove`, and `state` as a `StateFlow` of history, outcome and connection) with implementations `OfflineGameSession` (local game) and `MultiplayerGameSession` (online game). The latter folds every `ServerMessage` into its state, so screens that start observing late miss nothing. It shows a move before the server confirms it and takes it back when the server answers with `Error`.
+  - `GameSessionConnection`: The connection of an online game: `messages`, `send`, `close` and `state` (`Connecting`, `Connected`, `Reconnecting`, `Closed(reason)`). `ReconnectingGameConnection` implements it on top of a `GameSocketConnector` (one connection attempt, implemented with Ktor by `KtorGameSocketConnector`) and `ReconnectBackoff` (the waiting times), so the retry behaviour is tested without a network.
   - `KodeinProvider`: Application dependency injection module binding singletons, providers, and factory view models.
 
 ---
@@ -633,7 +637,38 @@ sequenceDiagram
 
 ---
 
-## 6.4 Scenario 4: Local Pass-and-Play Gameplay
+## 6.4 Scenario 4: Connection Loss & Automatic Reconnect
+
+The connection drops while a game is running, for example because the server restarts or the network changes.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Player
+    participant UI as GameScreen / LobbyCard
+    participant Session as MultiplayerGameSession
+    participant Conn as ReconnectingGameConnection
+    participant WSHandler as GameSessionWebSocketHandler
+
+    Conn--xWSHandler: Socket closes unexpectedly
+    Conn->>Session: state = Reconnecting
+    Session->>UI: "Reconnecting…", the board accepts no moves
+    loop 1 s, 2 s, 4 s, 8 s, then every 10 s, each up to 25 % shorter
+        Conn->>WSHandler: Connect with the same playerToken
+    end
+    WSHandler-->>Conn: ServerMessage.Snapshot
+    Conn->>Session: state = Connected, Snapshot
+    Session->>UI: The snapshot replaces the local history
+    Note over Conn,WSHandler: If the server closes with 1008, the state becomes Closed(REJECTED).<br/>There is no further attempt and the player is led back to the menu
+```
+
+- If the **first** attempt fails, creating or joining the game fails with an error instead of retrying.
+- Moves made without a connection are not queued. An optimistic move that never reached the server disappears with the `Snapshot`.
+- `close()` (leaving the lobby or the game) ends the retries.
+
+---
+
+## 6.5 Scenario 5: Local Pass-and-Play Gameplay
 
 For local offline gameplay, no network activity occurs:
 
@@ -798,6 +833,7 @@ graph LR
 
 - **Project Reactor & Coroutines Bridge**: Server uses `kotlinx-coroutines-reactor` (`mono { ... }`) to seamlessly interoperate between Project Reactor reactive types (`Mono`, `Flux`) and idiomatic Kotlin suspending functions.
 - **One Writer per Connection**: Broadcasts, replies and timers only add to the queue of a `GameConnection`. A single coroutine drains it, so sends never overlap on a session.
+- **One Coroutine per Client Connection**: `ReconnectingGameConnection` connects, reads and waits between attempts in a single coroutine. Cancelling it closes the socket. Every `catch` around suspending calls rethrows `CancellationException`.
 - **Client Reactive Flows**: State is propagated reactively to the UI using `StateFlow` (for current state snapshot) and `SharedFlow` (for event streams).
 
 ---
@@ -858,6 +894,12 @@ class GameExceptionHandler {
 WebSocket errors are segregated into recoverable and unrecoverable failures:
 - **Recoverable (Turn or Move Violation, Game Already Over)**: Replies to the sender with `ServerMessage.Error("It is not your turn")` (or `"Illegal move: ..."`, `"Waiting for an opponent to join"`, `"Game is over: ..."`).
 - **Unrecoverable (Auth Failure / Malformed JSON)**: Closes connection with standard WebSocket close codes (`1008 POLICY_VIOLATION` for auth, `1007 BAD_DATA` for malformed JSON).
+
+### 8.4.3 Client Side of a Connection
+
+- `ServerMessage.Error` rolls the board back to the last history confirmed by the server.
+- A lost connection is not an error for the user: the client shows "Reconnecting…" and retries until it succeeds or the player leaves (scenario 6.4). `1008` is final, because the same token would be rejected again.
+- The client pings the server every 20 seconds, so a dead connection is noticed even when nobody moves. Browsers offer no way to send pings, so the web client relies on the browser reporting the loss.
 
 ---
 
@@ -1143,7 +1185,7 @@ This section outlines known technical risks, architectural trade-offs, and track
 | **R-02** | **Threefold Repetition Detection via FEN Alone** | Resolved | A FEN string does not capture earlier positions, so threefold repetition was never detected. | Resolved by ADR-007: games persist `start_fen` + `move_history` and the adapter replays the full history. Games started before the migration only count repetitions from the position they had at migration time. |
 | **R-05** | **Full History Replay per Move** | Low | Every `applyMove` / `getBoardState` call replays the entire game, so cost grows linearly with game length. Measured on the desktop JVM, `applyMove` takes about 0.3 ms at ply 80 and 1.5 ms at ply 300. | If profiling shows a problem, cache a live `ChessGame` per game session inside the adapter layer. |
 | **R-03** | **Unbounded Database Growth from Abandoned Lobbies** | Medium | When users create games but never share the `joinToken`, or when players abandon games midway through, entries remain in the `games` table indefinitely. | Implement a background scheduled cleanup job (`@Scheduled`) to evict or archive inactive games older than 24 hours. |
-| **R-04** | **Reconnection & Network Flakiness** | Medium | If a mobile client loses cellular connection briefly, the WebSocket drops. Currently, the client must re-open the match manually. | Implement automatic client-side exponential backoff reconnection in `ChessServerService` with session resumption tokens. |
+| **R-04** | **Reconnection & Network Flakiness** | Resolved | A brief network loss drops the WebSocket, and the client did not recover from it. | Resolved: `ReconnectingGameConnection` retries with exponential backoff and the same `playerToken`, and the server's `Snapshot` restores the game. Resuming after an app restart or page reload is not supported. |
 
 ---
 

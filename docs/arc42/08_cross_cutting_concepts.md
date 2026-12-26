@@ -83,6 +83,7 @@ graph LR
 
 - **Project Reactor & Coroutines Bridge**: Server uses `kotlinx-coroutines-reactor` (`mono { ... }`) to seamlessly interoperate between Project Reactor reactive types (`Mono`, `Flux`) and idiomatic Kotlin suspending functions.
 - **One Writer per Connection**: Broadcasts, replies and timers only add to the queue of a `GameConnection`. A single coroutine drains it, so sends never overlap on a session.
+- **One Coroutine per Client Connection**: `ReconnectingGameConnection` connects, reads and waits between attempts in a single coroutine. Cancelling it closes the socket. Every `catch` around suspending calls rethrows `CancellationException`.
 - **Client Reactive Flows**: State is propagated reactively to the UI using `StateFlow` (for current state snapshot) and `SharedFlow` (for event streams).
 
 ---
@@ -143,6 +144,12 @@ class GameExceptionHandler {
 WebSocket errors are segregated into recoverable and unrecoverable failures:
 - **Recoverable (Turn or Move Violation, Game Already Over)**: Replies to the sender with `ServerMessage.Error("It is not your turn")` (or `"Illegal move: ..."`, `"Waiting for an opponent to join"`, `"Game is over: ..."`).
 - **Unrecoverable (Auth Failure / Malformed JSON)**: Closes connection with standard WebSocket close codes (`1008 POLICY_VIOLATION` for auth, `1007 BAD_DATA` for malformed JSON).
+
+### 8.4.3 Client Side of a Connection
+
+- `ServerMessage.Error` rolls the board back to the last history confirmed by the server.
+- A lost connection is not an error for the user: the client shows "Reconnecting…" and retries until it succeeds or the player leaves (scenario 6.4). `1008` is final, because the same token would be rejected again.
+- The client pings the server every 20 seconds, so a dead connection is noticed even when nobody moves. Browsers offer no way to send pings, so the web client relies on the browser reporting the loss.
 
 ---
 

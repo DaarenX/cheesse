@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
@@ -42,6 +43,7 @@ class GameScreen(
         val isOffline = gameSession is OfflineGameSession
 
         GameOverPrompt(gameState.outcome, onBackToMenu = { navigator.pop() })
+        ConnectionLostPrompt(gameState, onBackToMenu = { navigator.pop() })
         Box {
             CheeseHolesBackground()
             Scaffold(
@@ -53,7 +55,10 @@ class GameScreen(
                 containerColor = Color.Transparent,
             ) { padding ->
                 val youColor = gameSession.playerColor.takeUnless { isOffline }
-                GameBody(GameBodyState(gameState, boardRotation, youColor), viewModel::makeMove, Modifier.padding(padding))
+                Box(Modifier.padding(padding)) {
+                    GameBody(GameBodyState(gameState, boardRotation, youColor), viewModel::makeMove)
+                    ReconnectingBanner(gameState, Modifier.align(Alignment.TopCenter))
+                }
             }
         }
     }

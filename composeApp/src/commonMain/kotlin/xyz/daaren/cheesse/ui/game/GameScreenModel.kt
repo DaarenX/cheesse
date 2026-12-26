@@ -4,6 +4,7 @@ import cafe.adriel.voyager.core.model.screenModelScope
 import io.ktor.util.logging.KtorSimpleLogger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import xyz.daaren.cheesse.data.ConnectionState
 import xyz.daaren.cheesse.data.GameSession
 import xyz.daaren.cheesse.data.GameSessionState
 import xyz.daaren.cheesse.domain.chess.ChessBoardState
@@ -48,11 +49,14 @@ class GameScreenModel(
             outcome = session.outcome ?: board.gameResult.toOutcome(),
             lastMove = board.lastMove,
             checkedKingSquare = board.checkedKingSquare,
+            connection = session.connection,
         )
     }
 
-    private fun ChessBoardState.playableMoves(session: GameSessionState): List<ChessMove> =
-        if (session.outcome == null && gameSession.isTurnAllowed(turn)) legalMoves else emptyList()
+    private fun ChessBoardState.playableMoves(session: GameSessionState): List<ChessMove> {
+        val canPlay = session.outcome == null && session.connection == ConnectionState.Connected && gameSession.isTurnAllowed(turn)
+        return if (canPlay) legalMoves else emptyList()
+    }
 }
 
 private val logger = KtorSimpleLogger("xyz.daaren.cheesse.ui.game.GameScreenModel")

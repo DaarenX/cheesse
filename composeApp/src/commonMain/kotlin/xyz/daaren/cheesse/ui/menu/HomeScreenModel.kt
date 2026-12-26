@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -21,6 +22,7 @@ import xyz.daaren.cheesse.api.PlayerColor
 import xyz.daaren.cheesse.data.ChessServerService
 import xyz.daaren.cheesse.data.ConnectionState
 import xyz.daaren.cheesse.data.GameSession
+import xyz.daaren.cheesse.data.GameSessionState
 import xyz.daaren.cheesse.data.MultiplayerGameSession
 import xyz.daaren.cheesse.data.OfflineGameSession
 
@@ -120,8 +122,11 @@ class HomeScreenModel(
         if (lobby != null) {
             internalUiState.update { it.copy(isLoading = false, waitingLobby = lobby) }
         }
-        val state = session.state.first { it.isStarted || it.connection == ConnectionState.Closed }
-        if (!state.isStarted) {
+        val state =
+            session.state
+                .onEach { showConnection(it.connection) }
+                .first { it.isReadyToPlay || it.connection is ConnectionState.Closed }
+        if (!state.isReadyToPlay) {
             stopWaiting()
             showError("Lost connection while waiting for opponent")
             return
@@ -130,6 +135,15 @@ class HomeScreenModel(
         internalUiState.update { it.copy(isLoading = false, errorMessage = null, waitingLobby = null) }
         internalGameStartEvents.emit(session)
     }
+
+    private fun showConnection(connection: ConnectionState) =
+        internalUiState.update { ui ->
+            ui.copy(waitingLobby = ui.waitingLobby?.copy(isReconnecting = connection == ConnectionState.Reconnecting))
+        }
+
+    /** A game can already be over when the player reconnects, and then never starts. */
+    private val GameSessionState.isReadyToPlay: Boolean
+        get() = isStarted || outcome != null
 
     private fun showError(message: String) =
         internalUiState.update { it.copy(isLoading = false, waitingLobby = null, errorMessage = message) }

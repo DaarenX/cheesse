@@ -132,7 +132,38 @@ sequenceDiagram
 
 ---
 
-## 6.4 Scenario 4: Local Pass-and-Play Gameplay
+## 6.4 Scenario 4: Connection Loss & Automatic Reconnect
+
+The connection drops while a game is running, for example because the server restarts or the network changes.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Player
+    participant UI as GameScreen / LobbyCard
+    participant Session as MultiplayerGameSession
+    participant Conn as ReconnectingGameConnection
+    participant WSHandler as GameSessionWebSocketHandler
+
+    Conn--xWSHandler: Socket closes unexpectedly
+    Conn->>Session: state = Reconnecting
+    Session->>UI: "Reconnecting…", the board accepts no moves
+    loop 1 s, 2 s, 4 s, 8 s, then every 10 s, each up to 25 % shorter
+        Conn->>WSHandler: Connect with the same playerToken
+    end
+    WSHandler-->>Conn: ServerMessage.Snapshot
+    Conn->>Session: state = Connected, Snapshot
+    Session->>UI: The snapshot replaces the local history
+    Note over Conn,WSHandler: If the server closes with 1008, the state becomes Closed(REJECTED).<br/>There is no further attempt and the player is led back to the menu
+```
+
+- If the **first** attempt fails, creating or joining the game fails with an error instead of retrying.
+- Moves made without a connection are not queued. An optimistic move that never reached the server disappears with the `Snapshot`.
+- `close()` (leaving the lobby or the game) ends the retries.
+
+---
+
+## 6.5 Scenario 5: Local Pass-and-Play Gameplay
 
 For local offline gameplay, no network activity occurs:
 

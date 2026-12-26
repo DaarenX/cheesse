@@ -1,8 +1,5 @@
 package xyz.daaren.cheesse.data
 
-import io.ktor.util.logging.KtorSimpleLogger
-import io.ktor.util.logging.error
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,17 +19,23 @@ class MultiplayerGameSession(
     private val connection: GameSessionConnection,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) : GameSession {
-    private val _state = MutableStateFlow(GameSessionState(isStarted = false))
+    private val _state = MutableStateFlow(GameSessionState(isStarted = false, connection = connection.state.value))
     override val state = _state.asStateFlow()
 
+    /** The history without the own move that the server has not confirmed yet. Only the message collector uses it. */
+    private var confirmedHistory = ChessGameHistory()
+
     init {
-        scope.launch { receiveMessages() }
+        scope.launch { connection.state.collect { current -> _state.update { it.copy(connection = current) } } }
+        scope.launch { connection.messages.collect(::receive) }
     }
 
     override fun isTurnAllowed(color: PlayerColor): Boolean = color == playerColor
 
     override fun sendMove(moveUci: String) {
-        // In this order, because the answer of the server may arrive on another thread and has to come last.
+        if (connection.state.value != ConnectionState.Connected) return
+        // Shown before it is sent, because the answer of the server may arrive on another thread and has to come last.
+        // If the connection drops right here, the next snapshot corrects the history.
         _state.update { it.copy(history = it.history.withMove(moveUci)) }
         connection.send(ClientMessage.Move(moveUci))
     }
@@ -42,29 +45,27 @@ class MultiplayerGameSession(
         scope.cancel()
     }
 
-    private suspend fun receiveMessages() {
-        try {
-            connection.messages.collect { message -> _state.update { it.receive(message) } }
-        } catch (exception: CancellationException) {
-            throw exception
-        } catch (exception: Exception) {
-            logger.error("Lost connection to the game", exception)
-            _state.update { it.copy(connection = ConnectionState.Closed) }
+    private fun receive(message: ServerMessage) {
+        when (message) {
+            is ServerMessage.Move -> confirm(message.toHistory())
+            is ServerMessage.Snapshot -> {
+                confirm(ChessGameHistory(message.startFen, message.movesUci))
+                _state.update { it.copy(outcome = message.outcome) }
+            }
+            is ServerMessage.GameEnded -> _state.update { it.copy(outcome = message.outcome) }
+            ServerMessage.GameStart -> _state.update { it.copy(isStarted = true) }
+            is ServerMessage.Error -> confirm(confirmedHistory)
+            ServerMessage.Unknown -> Unit
         }
     }
-}
 
-private fun GameSessionState.receive(message: ServerMessage): GameSessionState =
-    when (message) {
-        is ServerMessage.Move -> copy(history = message.toHistory())
-        is ServerMessage.Snapshot -> copy(history = ChessGameHistory(message.startFen, message.movesUci), outcome = message.outcome)
-        is ServerMessage.GameEnded -> copy(outcome = message.outcome)
-        ServerMessage.GameStart -> copy(isStarted = true)
-        is ServerMessage.Error, ServerMessage.Unknown -> this
+    /** Also takes back an own move that is not part of [history]. */
+    private fun confirm(history: ChessGameHistory) {
+        confirmedHistory = history
+        _state.update { it.copy(history = history) }
     }
+}
 
 // Servers that predate history in ServerMessage.Move only send the FEN; repetition detection then starts there.
 private fun ServerMessage.Move.toHistory(): ChessGameHistory =
     startFen?.let { ChessGameHistory(it, movesUci) } ?: ChessGameHistory(startFen = fen)
-
-private val logger = KtorSimpleLogger("xyz.daaren.cheesse.data.MultiplayerGameSession")

@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.update
 import xyz.daaren.cheesse.api.GameEndReason
 import xyz.daaren.cheesse.api.GameOutcome
 import xyz.daaren.cheesse.api.PlayerColor
+import xyz.daaren.cheesse.data.ConnectionState
 import xyz.daaren.cheesse.data.GameSession
 import xyz.daaren.cheesse.data.GameSessionState
 import xyz.daaren.cheesse.domain.chess.ChessSquare
@@ -101,6 +102,20 @@ class GameScreenModelTest {
 
         assertEquals(outcome, state.outcome)
         assertTrue(state.legalMoves.isEmpty())
+    }
+
+    @Test
+    fun `the board accepts no moves while disconnected`() {
+        val session = FakeGameSession().apply { state.value = GameSessionState(connection = ConnectionState.Reconnecting) }
+        val screenModel = GameScreenModel(session, DefaultChessEngineAdapter())
+
+        screenModel.makeMove("e2e4")
+
+        assertTrue(
+            screenModel.gameState.value.legalMoves
+                .isEmpty(),
+        )
+        assertTrue(session.sentMoves.isEmpty())
     }
 
     @Test
