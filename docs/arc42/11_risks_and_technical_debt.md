@@ -22,6 +22,6 @@ This section outlines known technical risks, architectural trade-offs, and track
 - **Current State**: Players can resign, but they cannot agree on a draw.
 - **Remediation Plan**: Add `ClientMessage.OfferDraw` / `AcceptDraw` variants to the shared message protocol.
 
-### 2. Shareable Direct Links
-- **Current State**: Opponents must manually copy and paste the join token into a text field.
-- **Remediation Plan**: Support deep linking (e.g., `https://cheesse.app/join/{token}`) so opponents can join instantly with one click.
+### 2. Lobby Links Only Reach the Installed App on Android
+- **Current State**: Lobby links open the web client. On Android they can open the app, but `assetlinks.json` is still missing, because it needs the fingerprint of the release key (issues 18 and 24). iOS needs a paid Apple account (issue 25).
+- **Workaround**: The native apps accept a pasted link.

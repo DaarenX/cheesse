@@ -39,8 +39,8 @@ sequenceDiagram
     GS-->>WSHandler: AuthenticatedParticipant
     WSHandler->>WSHandler: Register connection
     WSHandler-->>Service: ServerMessage.Snapshot (no moves yet)
-    Model->>UI: Update HomeUiState(waitingLobby = WaitingLobby(joinToken))
-    UI-->>Host: Displays "Share this join token: <UUID>"
+    Model->>UI: Update HomeUiState(waitingLobby = WaitingLobby(invite))
+    UI-->>Host: Shows the join token and "Copy link"
 ```
 
 ---
@@ -63,8 +63,13 @@ sequenceDiagram
     participant WSHandler as GameSessionWebSocketHandler
     participant HostService as Host ChessServerService
 
-    Guest->>GuestUI: Enters joinToken, clicks "JOIN"
-    GuestUI->>GuestModel: joinGame(token)
+    Guest->>GuestUI: Opens the lobby link, or enters link or joinToken
+    GuestUI->>GuestModel: joinGame(input)
+    opt The link names another server than the configured one
+        GuestModel-->>Guest: "Switch server?"
+        Guest->>GuestModel: answerUnknownServer(join = true)
+        GuestModel->>GuestService: updateBaseUrl(server), which also saves it
+    end
     GuestModel->>GuestService: joinGame(token)
     GuestService->>Backend: POST /games/join {"token": "..."}
     Backend->>GS: joinGame(token)
@@ -86,6 +91,10 @@ sequenceDiagram
     Note over GuestUI,Host: Both clients automatically push GameScreen(session)
 ```
 
+- An unknown server is never contacted before the player agrees. Declining changes nothing.
+- A link that is opened during a game waits. The player is asked whether to leave the game, and declining discards the link.
+- An unknown token (`404`), a full game (`409`) and an invalid link are explained on the home screen.
+
 ---
 
 ## 6.3 Scenario 3: Real-Time Move Execution & Validation
@@ -105,7 +114,7 @@ sequenceDiagram
     participant Repo as GameStore
     participant OpponentSession as Opponent MultiplayerGameSession
 
-    Player->>UI: Drags White Pawn e2 -> e4
+    Player->>UI: Drags the pawn from e2 to e4, or clicks both squares
     UI->>Model: makeMove("e2e4")
     Model->>Session: sendMove("e2e4")
     Session->>WSHandler: ClientMessage.Move("e2e4")
@@ -267,7 +276,47 @@ sequenceDiagram
 
 ---
 
-## 6.8 Scenario 8: Local Pass-and-Play Gameplay
+## 6.8 Scenario 8: Takeback in an Online Game
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant White as White (client)
+    participant Coord as GameSessionCoordinator
+    participant Neg as TakebackNegotiator
+    participant GPS as GamePlayService
+    participant Black as Black (client)
+
+    White->>Coord: ClientMessage.RequestTakeback
+    Coord->>Neg: request(connection)
+    Neg->>GPS: takebackObstacle(participant)
+    GPS-->>Neg: None, White has a move to take back
+    Neg-->>White: TakebackRequested(by = WHITE)
+    Neg-->>Black: TakebackRequested(by = WHITE)
+    Note over Black: "Allow takeback?" next to the board, which stays usable
+    alt Black accepts
+        Black->>Coord: ClientMessage.RespondTakeback(accept = true)
+        Coord->>Neg: respond(connection, accept)
+        Neg->>GPS: takeBack(gameId, WHITE)
+        Neg-->>White: TakebackResolved(accepted = true)
+        Neg-->>Black: TakebackResolved(accepted = true)
+        Coord-->>White: Move with the shortened history
+        Coord-->>Black: Move with the shortened history
+    else Black declines
+        Black->>Coord: ClientMessage.RespondTakeback(accept = false)
+        Neg-->>White: TakebackResolved(accepted = false)
+        Neg-->>Black: TakebackResolved(accepted = false)
+    end
+```
+
+- If the opponent has already answered the move, both half-moves are removed. It is always the requester's turn afterwards.
+- A new move, a disconnect of either player and the end of the game cancel the request with `TakebackResolved(accepted = false)`.
+- The request is answered with `Error` if the requester has not moved yet, if a request is already open, or if the opponent is not connected or uses protocol version 1.
+- Used time is not returned. The clock of the requester runs from the moment of acceptance.
+
+---
+
+## 6.9 Scenario 9: Local Pass-and-Play Gameplay
 
 For local offline gameplay, no network activity occurs:
 
@@ -279,3 +328,4 @@ For local offline gameplay, no network activity occurs:
    - `OfflineGameSession.isTurnAllowed(color)` returns `true` regardless of turn color.
    - `chessEngineAdapter.applyMove(currentHistory, moveUci)` evaluates legality locally.
    - On success, the new `GameSessionState` triggers recomposition on `GameScreen`.
+5. The undo button removes the last half-move from the history (`OfflineGameSession.undo()`), also after the end of the game. Position, captured pieces, result and repetition count follow from replaying the rest.

@@ -1,10 +1,6 @@
 package xyz.daaren.cheesse.ui.menu
 
 import cafe.adriel.voyager.core.model.screenModelScope
-import io.ktor.util.logging.KtorSimpleLogger
-import io.ktor.util.logging.error
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -14,22 +10,22 @@ import kotlinx.coroutines.launch
 import xyz.daaren.cheesse.api.GameColorPreference
 import xyz.daaren.cheesse.api.TimeControl
 import xyz.daaren.cheesse.data.ChessServerService
-import xyz.daaren.cheesse.data.ConnectionState
 import xyz.daaren.cheesse.data.GameSession
-import xyz.daaren.cheesse.data.MultiplayerGameSession
+import xyz.daaren.cheesse.data.JoinInput
+import xyz.daaren.cheesse.data.LobbyInvite
 import xyz.daaren.cheesse.data.OfflineGameSession
+import xyz.daaren.cheesse.data.parseJoinInput
 
 class HomeScreenModel(
     private val chessServerService: ChessServerService,
 ) : HomeScreenModelApi {
-    private val pendingGame = PendingOnlineGame(chessServerService)
     private val internalUiState = MutableStateFlow(HomeScreenModelApi.HomeUiState())
     override val uiState = internalUiState.asStateFlow()
 
     private val internalGameStartEvents = MutableSharedFlow<GameSession>(extraBufferCapacity = 1)
     override val gameStartEvents = internalGameStartEvents.asSharedFlow()
 
-    private var onlineGameJob: Job? = null
+    private val launcher = OnlineGameLauncher(chessServerService, internalUiState, internalGameStartEvents::emit)
 
     override fun createLocalGame() {
         screenModelScope.launch {
@@ -40,22 +36,25 @@ class HomeScreenModel(
     override fun createGame(
         color: GameColorPreference,
         timeControl: TimeControl?,
-    ) = startOnlineGame("Could not create game") {
+    ) = launcher.launch(screenModelScope, "Could not create game") {
         val response = chessServerService.createGame(color, timeControl)
-        val lobby = HomeScreenModelApi.WaitingLobby(response.gameId, response.playerToken, response.joinToken)
+        val invite = LobbyInvite(response.joinToken, chessServerService.configuredServerUrl())
+        val lobby = HomeScreenModelApi.WaitingLobby(response.gameId, response.playerToken, invite)
         OnlineSeat(response.gameId, response.playerToken, response.color, lobby)
     }
 
-    override fun joinGame(token: String) {
-        val sanitizedToken = token.trim()
-        if (sanitizedToken.isBlank()) {
-            internalUiState.update { it.copy(errorMessage = "Please enter a join token") }
-            return
+    override fun joinGame(input: String) {
+        when (val target = parseJoinInput(input)) {
+            is JoinInput.Token -> if (target.token.isEmpty()) showError("Please enter a join token") else join(target.token)
+            is JoinInput.Invite -> screenModelScope.launch { open(target.invite) }
+            JoinInput.Invalid -> showError("This is not a valid lobby link")
         }
-        startOnlineGame("Could not join game") {
-            val response = chessServerService.joinGame(sanitizedToken)
-            OnlineSeat(response.gameId, response.playerToken, response.color)
-        }
+    }
+
+    override fun answerUnknownServer(join: Boolean) {
+        val invite = uiState.value.unknownServer ?: return
+        internalUiState.update { it.copy(unknownServer = null) }
+        if (join) join(invite.token, invite.server)
     }
 
     override fun dismissError() {
@@ -63,63 +62,35 @@ class HomeScreenModel(
     }
 
     override fun cancelWaiting() {
-        stopWaiting()
+        launcher.cancel()
         internalUiState.update { it.copy(waitingLobby = null, isLoading = false) }
     }
 
     override fun onDispose() {
-        stopWaiting()
+        launcher.cancel()
         super.onDispose()
     }
 
-    private fun stopWaiting() {
-        onlineGameJob?.cancel()
-        pendingGame.close()
-    }
-
-    private fun startOnlineGame(
-        errorMessage: String,
-        requestSeat: suspend () -> OnlineSeat,
-    ) {
-        stopWaiting()
-        onlineGameJob =
-            screenModelScope.launch {
-                internalUiState.update { it.copy(isLoading = true, errorMessage = null) }
-                try {
-                    val seat = requestSeat()
-                    waitForOpponent(pendingGame.connect(seat), seat.lobby)
-                } catch (exception: CancellationException) {
-                    throw exception
-                } catch (exception: Exception) {
-                    logger.error(errorMessage, exception)
-                    showError(exception.asReadableMessage(errorMessage))
-                }
-            }
-    }
-
-    private suspend fun waitForOpponent(
-        session: MultiplayerGameSession,
-        lobby: HomeScreenModelApi.WaitingLobby?,
-    ) {
-        if (lobby != null) {
-            internalUiState.update { it.copy(isLoading = false, waitingLobby = lobby) }
+    private suspend fun open(invite: LobbyInvite) {
+        when {
+            invite == uiState.value.waitingLobby?.invite -> showError("This is your own lobby. Send the link to your opponent.")
+            invite.server == chessServerService.configuredServerUrl() -> join(invite.token)
+            else -> internalUiState.update { it.copy(unknownServer = invite) }
         }
-        val started =
-            pendingGame.awaitStart(session) { connection ->
-                val isReconnecting = connection == ConnectionState.Reconnecting
-                internalUiState.update { it.copy(waitingLobby = it.waitingLobby?.copy(isReconnecting = isReconnecting)) }
-            }
-        if (started == null) {
-            stopWaiting()
-            showError("Lost connection while waiting for opponent")
-            return
-        }
-        internalUiState.update { it.copy(isLoading = false, errorMessage = null, waitingLobby = null) }
-        internalGameStartEvents.emit(started)
     }
 
-    private fun showError(message: String) =
-        internalUiState.update { it.copy(isLoading = false, waitingLobby = null, errorMessage = message) }
+    /** Joining replaces an own lobby that is still waiting. */
+    private fun join(
+        token: String,
+        newServer: String? = null,
+    ) {
+        cancelWaiting()
+        launcher.launch(screenModelScope, "Could not join game") {
+            newServer?.let { chessServerService.updateBaseUrl(it) }
+            val response = chessServerService.joinGame(token)
+            OnlineSeat(response.gameId, response.playerToken, response.color)
+        }
+    }
+
+    private fun showError(message: String) = internalUiState.update { it.copy(errorMessage = message) }
 }
-
-private val logger = KtorSimpleLogger("xyz.daaren.cheesse.ui.menu.HomeScreenModel")

@@ -10,6 +10,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +25,7 @@ import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.kodein.rememberScreenModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import xyz.daaren.cheesse.data.DEFAULT_SERVER_URL
 import xyz.daaren.cheesse.ui.components.CheeseHolesBackground
 import xyz.daaren.cheesse.ui.components.CheesseButton
 import xyz.daaren.cheesse.ui.components.CheesseCard
@@ -36,6 +38,8 @@ class SettingsScreen : Screen {
         val navigator = LocalNavigator.currentOrThrow
         val viewModel = rememberScreenModel<SettingsViewModelApi>()
         val currentUrl by viewModel.url.collectAsState()
+        val uiState by viewModel.uiState.collectAsState()
+        LaunchedEffect(uiState.isSaved) { if (uiState.isSaved) navigator.pop() }
 
         Box {
             CheeseHolesBackground()
@@ -47,20 +51,23 @@ class SettingsScreen : Screen {
                     Modifier.fillMaxSize().padding(paddingValues).padding(24.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    SettingsScreenContent(initialUrl = currentUrl) {
-                        viewModel.saveUrl(it)
-                        navigator.pop()
-                    }
+                    SettingsScreenContent(currentUrl, uiState.error, SettingsActions(viewModel::saveUrl, viewModel::dismissError))
                 }
             }
         }
     }
 }
 
+private class SettingsActions(
+    val onSaveUrl: (String) -> Unit,
+    val onEdit: () -> Unit,
+)
+
 @Composable
 private fun SettingsScreenContent(
     initialUrl: String,
-    onSaveUrl: (String) -> Unit,
+    error: String?,
+    actions: SettingsActions,
 ) {
     var url by remember(initialUrl) { mutableStateOf(initialUrl) }
     CheesseCard(Modifier.widthIn(max = 420.dp).fillMaxWidth()) {
@@ -73,13 +80,18 @@ private fun SettingsScreenContent(
         )
         OutlinedTextField(
             value = url,
-            onValueChange = { url = it.trim() },
+            onValueChange = {
+                url = it.trim()
+                if (error != null) actions.onEdit()
+            },
             label = { Text("Server URL") },
             singleLine = true,
+            isError = error != null,
+            supportingText = error?.let { { Text(it) } },
             shape = MaterialTheme.shapes.medium,
             modifier = Modifier.fillMaxWidth(),
         )
-        CheesseButton("Save", { onSaveUrl(url) }, Modifier.fillMaxWidth())
+        CheesseButton("Save", { actions.onSaveUrl(url) }, Modifier.fillMaxWidth())
     }
 }
 
@@ -87,6 +99,6 @@ private fun SettingsScreenContent(
 @Preview
 private fun SettingsScreenContentPreview() {
     CheesseTheme {
-        SettingsScreenContent(initialUrl = "http://127.0.0.1:8080") {}
+        SettingsScreenContent(DEFAULT_SERVER_URL, error = null, SettingsActions(onSaveUrl = {}, onEdit = {}))
     }
 }

@@ -72,7 +72,25 @@ The Spring Boot backend is compiled into a standalone executable JAR:
 
 | Target Platform | Packaging Format | Build Command | Distribution Channel |
 |---|---|---|---|
-| **Desktop JVM** | Uber JAR / Native installer (DMG, MSI, DEB) | `./gradlew packageUberJarForCurrentOS` | GitHub Releases / Direct Download |
+| **Desktop JVM** | Uber JAR, minified with ProGuard / Native installer (DMG, MSI, DEB) | `./gradlew :composeApp:packageReleaseUberJarForCurrentOS` | GitHub Releases / Direct Download |
 | **Web (Wasm)** | Wasm executable + JS glue + HTML assets | `./gradlew :composeApp:wasmJsBrowserDistribution` | Static Web Host / GitHub Pages |
 | **Android** | Signed APK / Android App Bundle (`.aab`) | `./gradlew :androidApp:assembleDebug` | Google Play Store / Sideloading |
 | **iOS** | Static framework (`ComposeApp.framework`) | Xcode Archive via `iosApp.xcodeproj` | Apple TestFlight / App Store |
+
+- **Release JAR**: ProGuard removes unused code, but does not obfuscate. Code that is only reached by reflection or service loading has to be kept in [`proguard-rules.pro`](../../composeApp/proguard-rules.pro). A successful build proves little, so start the JAR and play a local and an online game after changing dependencies or rules.
+- **Icons**: All icons are generated from `composeApp/src/webMain/resources/favicon.svg`. The icons for the installers are next to `Main.kt` in `src/jvmMain/resources`.
+
+## 7.4 Continuous Deployment
+
+Every push to `main` runs [`deploy.yml`](../../.github/workflows/deploy.yml):
+
+| Job | Runs on | Result |
+|---|---|---|
+| `build` | Linux | `./gradlew build`, then the server JAR, the unsigned APK and the web client as artifacts |
+| `pages` | Linux, after `build` | Publishes the web client on GitHub Pages. The only job with write permissions |
+| `desktop` | Linux, macOS and Windows | One release JAR per system |
+| `ios` | macOS | The app for the simulator |
+
+### Lobby Links in the Android App
+
+Android only opens lobby links in the app without asking if `https://cheesse.daaren.xyz/.well-known/assetlinks.json` names the package `xyz.daaren.cheesse` and the SHA-256 fingerprint of the key that signed the app. The file is still missing, because there is no release key yet. It belongs in `composeApp/src/webMain/resources/.well-known/`, and `deploy.yml` already publishes hidden files. Until then, the links open the browser, unless the user allows them for the app in the Android settings.

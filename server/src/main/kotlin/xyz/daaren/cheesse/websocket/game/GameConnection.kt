@@ -71,4 +71,5 @@ private val ServerMessage.minimumProtocolVersion: Int
         when (this) {
             is ServerMessage.Move, is ServerMessage.Error, ServerMessage.GameStart -> 1
             is ServerMessage.Snapshot, is ServerMessage.GameEnded, is ServerMessage.PlayerPresence, ServerMessage.Unknown -> 2
+            is ServerMessage.TakebackRequested, is ServerMessage.TakebackResolved -> 2
         }

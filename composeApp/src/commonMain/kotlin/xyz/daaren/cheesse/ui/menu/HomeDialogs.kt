@@ -10,9 +10,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import xyz.daaren.cheesse.api.GameColorPreference
 import xyz.daaren.cheesse.api.TimeControl
 import xyz.daaren.cheesse.ui.components.ButtonOptions
+import xyz.daaren.cheesse.ui.components.ButtonVariant
 import xyz.daaren.cheesse.ui.components.CheesseButton
 import xyz.daaren.cheesse.ui.components.CheesseDialog
 import xyz.daaren.cheesse.ui.components.SegmentedChoice
@@ -59,6 +61,28 @@ internal fun HomeDialogs(
             }
         HomeDialog.None -> Unit
     }
+    uiState.unknownServer?.let { UnknownServerDialog(it.server, screenModel::answerUnknownServer) }
+}
+
+/** Links can lead to any server, so the player has to agree before the app contacts it. */
+@Composable
+private fun UnknownServerDialog(
+    server: String,
+    onAnswer: (Boolean) -> Unit,
+) {
+    CheesseDialog(title = "Switch server?", onDismissRequest = { onAnswer(false) }) {
+        val muted = MaterialTheme.colorScheme.onSurfaceVariant
+        Text("This lobby is on another server:", style = MaterialTheme.typography.bodyLarge, color = muted)
+        Text(server, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        Text(
+            "Only continue if you trust the person who sent you the link. The app will keep using this server.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = muted,
+            textAlign = TextAlign.Center,
+        )
+        CheesseButton("Switch and join", { onAnswer(true) }, Modifier.fillMaxWidth())
+        CheesseButton("Cancel", { onAnswer(false) }, Modifier.fillMaxWidth(), ButtonOptions(ButtonVariant.Text))
+    }
 }
 
 @Composable
@@ -96,7 +120,7 @@ private fun JoinGameDialog(
                 input = it
                 if (error != null) screenModel.dismissError()
             },
-            label = { Text("Join token") },
+            label = { Text("Lobby link or join token") },
             singleLine = true,
             isError = error != null,
             supportingText = error?.let { { Text(it) } },
@@ -105,7 +129,7 @@ private fun JoinGameDialog(
         )
         CheesseButton(
             label = if (uiState.isLoading) "Joining…" else "Join",
-            onClick = { screenModel.joinGame(input.trim()) },
+            onClick = { screenModel.joinGame(input) },
             modifier = Modifier.fillMaxWidth(),
             options = ButtonOptions(enabled = input.isNotBlank(), loading = uiState.isLoading),
         )

@@ -14,7 +14,8 @@ The project is divided into three main modules:
 
 1. Host a PostgreSQL instance (e.g. using docker-compose in this repository) and set the corresponding environment variables `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USERNAME` and `DB_PASSWORD`
 2. Run the server (by building the repository or downloading the server artifact)
-3. Go to https://daarenx.github.io/cheesse/ (or download and run one of the native apps) and enter the server url in the settings
+3. Go to https://cheesse.daaren.xyz (or download and run one of the native apps) and enter the server url in the settings. Use an address that your opponent can reach as well, not `localhost`
+4. Create an online game and send the link from the lobby to your opponent. Opening it starts the web client and joins the game. In the native apps, paste the link into "Join game"
 
 ## Architecture & Documentation
 

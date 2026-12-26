@@ -22,7 +22,7 @@ The bug was first noted in June 2026. The drag code was rewritten in November (`
 ## Approach
 1. If a Mac is available, reproduce the bug on current `main` and log pointer events (type, pressed, consumed, position) to see which of the two cases applies.
 2. Write a failing test for "gesture ends without a callback". If a Compose UI test is too costly to set up, move the drag state into a plain class and test that.
-3. Prefer one owner for the active drag, in `BoardInteractionState`, over independent state in every piece. This also prepares issue 12.
+3. Prefer one owner for the active drag, in `BoardInteractionState`, over independent state in every piece.
 
 ## Done when
 Tests cover both cases, and the maintainer has confirmed the fix with a Mac trackpad on desktop and web. Without that confirmation, leave the issue open and say so.

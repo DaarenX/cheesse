@@ -10,5 +10,11 @@ interface ChessEngineAdapter {
         moveUci: String,
     ): ChessMoveResult
 
+    /** The game without its last [halfMoves]. */
+    fun takeBack(
+        history: ChessGameHistory,
+        halfMoves: Int,
+    ): ChessPosition
+
     fun getBoardState(history: ChessGameHistory): ChessBoardState
 }

@@ -9,12 +9,14 @@ import xyz.daaren.cheesse.api.ServerMessage
 class GameEndAnnouncer(
     private val connections: GameConnectionRegistry,
     private val timers: GameTimers,
+    private val takebacks: TakebackRequests,
 ) {
     fun gameEnded(
         gameId: Long,
         outcome: GameOutcome,
     ) {
         timers.cancelAll(gameId)
+        takebacks.close(gameId, accepted = false)
         connections.broadcast(gameId, ServerMessage.GameEnded(outcome))
     }
 }

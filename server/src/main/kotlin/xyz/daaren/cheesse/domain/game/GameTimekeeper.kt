@@ -42,6 +42,9 @@ class GameTimekeeper(
     /** The clock after the player to move in [game] has moved. */
     fun afterMove(game: Game): GameClock? = game.clock?.afterMove(turnOf(game), clock.instant())
 
+    /** Used time stays used. The clock of the player who may move again starts now. */
+    fun afterTakeback(game: Game): GameClock? = game.clock?.let { if (it.turnStartedAt == null) it else stop(game)?.start(clock.instant()) }
+
     /** How the game ends because of the time, or null if there is time left. Nobody can win with only a king. */
     fun timeoutOutcome(game: Game): GameOutcome? {
         val loser = turnOf(game)

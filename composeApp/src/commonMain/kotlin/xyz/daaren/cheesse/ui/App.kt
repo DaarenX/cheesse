@@ -23,15 +23,14 @@ import cafe.adriel.voyager.navigator.LocalNavigatorSaver
 import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.transitions.ScreenTransition
 import org.kodein.di.compose.withDI
-import xyz.daaren.cheesse.di.dependencyInjection
+import xyz.daaren.cheesse.di.AppDependencies
 import xyz.daaren.cheesse.ui.menu.HomeScreen
 import xyz.daaren.cheesse.ui.theme.CheesseTheme
 import xyz.daaren.cheesse.ui.theme.Motion
 
 @Composable
-@Preview
-fun App() {
-    withDI(dependencyInjection) {
+fun App(dependencies: AppDependencies) {
+    withDI(dependencies.di) {
         CheesseTheme {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Screens()
@@ -46,9 +45,14 @@ private fun Screens() {
     CompositionLocalProvider(LocalNavigatorSaver provides openScreensSaver) {
         Navigator(HomeScreen(), onBackPressed = { (it as? BackInterceptor)?.allowsBack() ?: true }) { navigator ->
             ScreenTransition(navigator, transition = { slideAndFade(navigator.lastEvent == StackEvent.Pop) })
+            OpenedLinkHandler(navigator)
         }
     }
 }
+
+@Composable
+@Preview
+private fun AppPreview() = App(AppDependencies())
 
 /** Screens glide a tenth of the width while cross-fading; popping reverses the direction. */
 private fun AnimatedContentTransitionScope<Screen>.slideAndFade(isPop: Boolean): ContentTransform {

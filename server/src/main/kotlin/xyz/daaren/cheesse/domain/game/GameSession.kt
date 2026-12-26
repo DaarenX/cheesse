@@ -28,9 +28,9 @@ data class AuthenticatedParticipant(
     val color: PlayerColor,
 )
 
-/** What happened to the game when a player moved or resigned. */
+/** What happened to the game when a player acted. */
 sealed interface PlayerActionResult {
-    /** The move was played. It may have ended the game. */
+    /** The move was played or taken back. A played move may have ended the game. */
     data class Success(
         val game: Game,
     ) : PlayerActionResult
@@ -39,6 +39,9 @@ sealed interface PlayerActionResult {
     data class GameEnded(
         val outcome: GameOutcome,
     ) : PlayerActionResult
+
+    /** The player has not made a move that could be taken back. */
+    data object NothingToTakeBack : PlayerActionResult
 
     data object WaitingForOpponent : PlayerActionResult
 

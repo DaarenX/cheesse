@@ -16,6 +16,16 @@ sealed class ClientMessage {
     /** Protocol version 2. Allowed on either player's turn. */
     @Serializable
     data object Resign : ClientMessage()
+
+    /** Protocol version 2. Asks the opponent to let the sender play their last move again. */
+    @Serializable
+    data object RequestTakeback : ClientMessage()
+
+    /** Protocol version 2. Answers the open request of the opponent. */
+    @Serializable
+    data class RespondTakeback(
+        val accept: Boolean,
+    ) : ClientMessage()
 }
 
 /** The class names are part of the protocol, so do not move or rename existing messages. */
@@ -73,6 +83,21 @@ sealed class ServerMessage {
     @Serializable
     data class GameEnded(
         val outcome: GameOutcome,
+    ) : ServerMessage()
+
+    /** Protocol version 2. The player of [by] asks to take back their last move, and the opponent has to answer. */
+    @Serializable
+    data class TakebackRequested(
+        val by: PlayerColor,
+    ) : ServerMessage()
+
+    /**
+     * Protocol version 2. The open request was answered, or cancelled by a move, a disconnect or the end of the game.
+     * If it was [accepted], a [Move] with the shortened history follows.
+     */
+    @Serializable
+    data class TakebackResolved(
+        val accepted: Boolean,
     ) : ServerMessage()
 
     /** Stands in for message types of newer servers. It is never sent. */

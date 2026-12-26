@@ -20,12 +20,17 @@ class GameRules(
         game: Game,
         color: PlayerColor,
         moveUci: String,
-    ): GameChange<PlayerActionResult> =
+    ): GameChange<PlayerActionResult> {
+        val isTurn = chessEngineAdapter.activePlayerColor(game.fen) == color
+        return unplayable(game) ?: if (isTurn) play(game, moveUci) else GameChange(PlayerActionResult.NotYourTurn)
+    }
+
+    /** What any action leads to if the game is not running or its time is up, or null if the game can go on. */
+    fun unplayable(game: Game): GameChange<PlayerActionResult>? =
         when {
             game.status != GameStatus.ACTIVE -> notRunning(game)
             timekeeper.timeoutOutcome(game) != null -> settle(game).asPlayerAction(game)
-            chessEngineAdapter.activePlayerColor(game.fen) != color -> GameChange(PlayerActionResult.NotYourTurn)
-            else -> play(game, moveUci)
+            else -> null
         }
 
     fun resign(

@@ -6,9 +6,11 @@ import xyz.daaren.cheesse.domain.chess.ChessMove
 import xyz.daaren.cheesse.domain.chess.ChessPieceType
 import xyz.daaren.cheesse.domain.chess.ChessSquare
 import xyz.daaren.cheesse.ui.game.board.moveOrigins
+import xyz.daaren.cheesse.ui.game.board.squareAt
 import xyz.daaren.cheesse.ui.game.board.squareOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class BoardGeometryTest {
     private fun sq(name: String) = ChessSquare.fromString(name)
@@ -23,6 +25,20 @@ class BoardGeometryTest {
     @Test
     fun `square offset places a1 top right for black`() {
         assertEquals(Offset(700f, 0f), squareOffset(sq("a1"), PlayerColor.BLACK, 100f))
+    }
+
+    @Test
+    fun `a position on the board belongs to the square drawn there`() {
+        assertEquals(sq("a1"), squareAt(Offset(1f, 799f), PlayerColor.WHITE, 100f))
+        assertEquals(sq("e4"), squareAt(Offset(450f, 450f), PlayerColor.WHITE, 100f))
+        assertEquals(sq("h8"), squareAt(Offset(1f, 799f), PlayerColor.BLACK, 100f))
+        assertEquals(sq("d5"), squareAt(Offset(450f, 450f), PlayerColor.BLACK, 100f))
+    }
+
+    @Test
+    fun `positions beside the board belong to no square`() {
+        assertNull(squareAt(Offset(-1f, 50f), PlayerColor.WHITE, 100f))
+        assertNull(squareAt(Offset(50f, 800f), PlayerColor.WHITE, 100f))
     }
 
     @Test

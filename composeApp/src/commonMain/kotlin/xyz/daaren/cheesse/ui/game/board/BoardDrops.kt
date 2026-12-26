@@ -35,7 +35,10 @@ internal fun piecePlacements(
     layout: BoardLayout,
     localDrop: LocalDrop?,
 ): List<PiecePlacement> {
-    val lastMove = gameState.lastMove ?: return gameState.piecePositions.map { (piece, square) -> PiecePlacement(piece, square) }
+    // Playing the previous move again after a step back, or the last of many after a jump, would be misleading.
+    val lastMove =
+        gameState.lastMove?.takeIf { gameState.history.isStepForward }
+            ?: return gameState.piecePositions.map { (piece, square) -> PiecePlacement(piece, square) }
     val movedType =
         gameState.piecePositions
             .firstOrNull { it.second == lastMove.to }

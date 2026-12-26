@@ -25,6 +25,14 @@ extra["kotlin-coroutines.version"] =
     libs.versions.kotlinx.coroutines
         .get()
 
+// Spring's dependency management also forces the Kotlin version of this project on ktlint, which only works with the
+// compiler it was built against.
+configurations.matching { it.name.startsWith("ktlint") }.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "org.jetbrains.kotlin") requested.version?.let { useVersion(it) }
+    }
+}
+
 dependencies {
     implementation(projects.shared)
     implementation(libs.spring.boot.starter.data.r2dbc)
@@ -50,7 +58,7 @@ dependencies {
 
 kotlin {
     compilerOptions {
-        freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property")
+        freeCompilerArgs.add("-Xjsr305=strict")
     }
 }
 

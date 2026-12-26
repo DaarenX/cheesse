@@ -21,6 +21,12 @@ sealed class ClientMessage {
     // Since protocol version 2
     @Serializable
     data object Resign : ClientMessage()
+
+    @Serializable
+    data object RequestTakeback : ClientMessage()
+
+    @Serializable
+    data class RespondTakeback(val accept: Boolean) : ClientMessage()
 }
 
 @Serializable
@@ -56,6 +62,12 @@ sealed class ServerMessage {
 
     @Serializable
     data class PlayerPresence(val color: PlayerColor, val connected: Boolean, val forfeitInMs: Long? = null) : ServerMessage()
+
+    @Serializable
+    data class TakebackRequested(val by: PlayerColor) : ServerMessage()
+
+    @Serializable
+    data class TakebackResolved(val accepted: Boolean) : ServerMessage()
 
     @Serializable
     data object Unknown : ServerMessage() // never sent
@@ -161,7 +173,7 @@ class GameExceptionHandler {
 ### 8.4.2 WebSocket Layer (`GameSessionCoordinator`)
 
 WebSocket errors are segregated into recoverable and unrecoverable failures:
-- **Recoverable (Turn or Move Violation, Game Already Over)**: Replies to the sender with `ServerMessage.Error("It is not your turn")` (or `"Illegal move: ..."`, `"Waiting for an opponent to join"`, `"Game is over: ..."`).
+- **Recoverable (Turn or Move Violation, Game Already Over)**: Replies to the sender with `ServerMessage.Error("It is not your turn")` (or `"Illegal move: ..."`, `"Waiting for an opponent to join"`, `"Game is over: ..."`, and the reasons why a takeback is not possible).
 - **Unrecoverable (Auth Failure / Malformed JSON)**: Closes connection with standard WebSocket close codes (`1008 POLICY_VIOLATION` for auth, `1007 BAD_DATA` for malformed JSON).
 
 ### 8.4.3 Client Side of a Connection
@@ -196,6 +208,23 @@ All client styling goes through the Cheesse design system (ADR-008):
 4. **Motion**: Animations use the shared specs in `Motion` (piece moves, snap-back, button press, dialog entrance, color changes). Screen changes slide and fade, with the direction following Voyager's push/pop.
 5. **Components**: Screens use the components in `ui/components/` instead of styling Material widgets inline.
 6. **Engine data for highlights**: The last move and the checked king's square come from `ChessBoardState.lastMove` / `checkedKingSquare`, computed by `DefaultChessEngineAdapter`. The UI never inspects the engine directly.
+
+---
+
+## 8.5.2 Client Settings
+
+The server URL is stored with Jetpack DataStore behind `SettingsRepository`. Every platform provides the place and creates one store per process:
+
+| Platform | Place |
+|---|---|
+| Android | `datastore/` in the files directory of the app |
+| iOS | `Application Support` directory of the app |
+| Desktop | `~/.config/cheesse` or `$XDG_CONFIG_HOME/cheesse` (Linux), `~/Library/Application Support/Cheesse` (macOS), `%APPDATA%\Cheesse` (Windows) |
+| Web | `localStorage` with the key `cheesse-settings`. The default of DataStore, `sessionStorage`, would be lost when the tab closes |
+
+- `parseServerUrl` is the only way into the storage, and also checks what comes out of it. It only accepts `http` and `https` addresses with a host, and brings equal addresses into the same form.
+- Unreadable data counts as empty, and errors while saving are only logged. The app then uses the default `http://127.0.0.1:8080`.
+- Changing the server closes the shared `HttpClient` and every connection with it, so saving the same address again does nothing.
 
 ---
 

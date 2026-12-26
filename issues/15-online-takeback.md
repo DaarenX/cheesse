@@ -4,22 +4,22 @@
 
 ## Requirements
 Rules:
-- [ ] A player can ask to take back their **own** last move. If the opponent has already replied, both half-moves are removed, otherwise one. It is then the requester's turn.
-- [ ] The opponent must accept. Declining changes nothing.
-- [ ] At most one request is open per game. Any new move, the end of the game or a disconnect of either player cancels it.
-- [ ] Not possible before the requester's first move or after the game has ended
-- [ ] In timed games, used time is not returned. The requester's clock runs from the moment of acceptance.
+- [x] A player can ask to take back their **own** last move. If the opponent has already replied, both half-moves are removed, otherwise one. It is then the requester's turn.
+- [x] The opponent must accept. Declining changes nothing.
+- [x] At most one request is open per game. Any new move, the end of the game or a disconnect of either player cancels it.
+- [x] Not possible before the requester's first move or after the game has ended
+- [x] In timed games, used time is not returned. The requester's clock runs from the moment of acceptance.
 
 Protocol (version 2):
-- [ ] Client: `RequestTakeback`, `RespondTakeback(accept: Boolean)`
-- [ ] Server: `TakebackRequested(by: PlayerColor)`, `TakebackResolved(accepted: Boolean)`
-- [ ] After acceptance, broadcast a normal `Move` with the shortened history. Clients already replace their whole history with it.
-- [ ] If the opponent uses protocol version 1, answer the request with an `Error`
+- [x] Client: `RequestTakeback`, `RespondTakeback(accept: Boolean)`
+- [x] Server: `TakebackRequested(by: PlayerColor)`, `TakebackResolved(accepted: Boolean)`
+- [x] After acceptance, broadcast a normal `Move` with the shortened history. Clients already replace their whole history with it.
+- [x] If the opponent uses protocol version 1, answer the request with an `Error`
 
 Client:
-- [ ] A takeback action in online games, disabled when not allowed or while a request is open
-- [ ] The opponent sees a non-blocking prompt with Accept and Decline and can still move, which declines the request
-- [ ] The requester sees that the request is pending, and its result
+- [x] A takeback action in online games, disabled when not allowed or while a request is open
+- [x] The opponent sees a non-blocking prompt with Accept and Decline and can still move, which declines the request
+- [x] The requester sees that the request is pending, and its result
 
 ## Implementation notes
 - The server must recompute `fen` and `pgn` for the shortened history. Add this to `ChessEngineAdapter`.
@@ -30,3 +30,6 @@ Server: one and two half-moves, decline, cancel by a move, requester has not mov
 
 ## Docs
 arc42 chapters 3 and 6.
+
+## Status
+Done. Clients and servers built between `8dbd79a` and this change also call themselves version 2, but do not know takebacks: such a client ignores the request, and such a server closes the connection when it receives one. The client then reconnects.

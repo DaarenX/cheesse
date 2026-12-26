@@ -17,6 +17,27 @@ class MessageFormatTest {
     }
 
     @Test
+    fun `takeback requests and answers keep their format`() {
+        assertFormat("""{"type":"xyz.daaren.cheesse.api.ClientMessage.RequestTakeback"}""", ClientMessage.RequestTakeback)
+        assertFormat(
+            """{"type":"xyz.daaren.cheesse.api.ClientMessage.RespondTakeback","accept":true}""",
+            ClientMessage.RespondTakeback(accept = true),
+        )
+    }
+
+    @Test
+    fun `takeback announcements keep their format`() {
+        assertFormat(
+            """{"type":"xyz.daaren.cheesse.api.ServerMessage.TakebackRequested","by":"BLACK"}""",
+            ServerMessage.TakebackRequested(PlayerColor.BLACK),
+        )
+        assertFormat(
+            """{"type":"xyz.daaren.cheesse.api.ServerMessage.TakebackResolved","accepted":false}""",
+            ServerMessage.TakebackResolved(accepted = false),
+        )
+    }
+
+    @Test
     fun `server move keeps its format`() {
         assertFormat(
             """{"type":"xyz.daaren.cheesse.api.ServerMessage.Move","fen":"fen","startFen":"start","movesUci":["e2e4"]}""",

@@ -6,11 +6,11 @@
 `ChessServerServiceImpl` keeps the URL in memory, so it resets to `http://127.0.0.1:8080` on every start.
 
 ## Requirements
-- [ ] The saved URL survives a restart on Android, iOS, desktop and web
-- [ ] Without a saved value, `http://127.0.0.1:8080` stays the default
-- [ ] The first network request after startup uses the saved URL, not the default
-- [ ] Only `http://` and `https://` URLs with a host can be saved. Otherwise the settings screen shows an error at the field.
-- [ ] Unreadable stored data falls back to the default instead of crashing
+- [x] The saved URL survives a restart on Android, iOS, desktop and web
+- [x] Without a saved value, `http://127.0.0.1:8080` stays the default
+- [x] The first network request after startup uses the saved URL, not the default
+- [x] Only `http://` and `https://` URLs with a host can be saved. Otherwise the settings screen shows an error at the field.
+- [x] Unreadable stored data falls back to the default instead of crashing
 
 ## Implementation notes
 - Use `androidx.datastore:datastore-preferences-core` through the version catalog. Version 1.3.0 is published for all targets of this project, including `wasm-js`.
@@ -26,3 +26,6 @@ Manual: save a URL, close the web tab **completely**, reopen it and check the va
 
 ## Docs
 arc42 chapter 5 already claims that the URL is persisted. Describe the mechanism there and in chapter 8.
+
+## Status
+Done. Checked with restarts of the desktop app, the Android app and the web client (tab closed). iOS compiles, but was not run because that needs a Mac.

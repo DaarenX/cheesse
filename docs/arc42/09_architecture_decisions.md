@@ -154,3 +154,20 @@ This section records significant architectural decisions (ADRs) made in Cheesse,
   - *Positive*: Old and new clients can play against each other on the same server.
   - *Positive*: A (re)connecting client always receives the complete game.
   - *Negative*: Version 1 clients are not told about endings that are not on the board, such as a resignation. Their next move is answered with an error.
+
+---
+
+## ADR-011: Store Client Settings with Jetpack DataStore
+
+- **Status**: Accepted
+- **Date**: 2026-12-26
+- **Context**: The server URL was only kept in memory, so every start began with the default address. It has to survive a restart on Android, iOS, desktop and in the browser.
+- **Options Considered**:
+  1. An own `expect`/`actual` storage (`SharedPreferences`, `NSUserDefaults`, a file, `localStorage`): no dependency, but four implementations to maintain and test.
+  2. Jetpack DataStore Preferences: one API for all targets with asynchronous access and handling of corrupt data, but a further dependency.
+- **Decision**: Use option 2 behind the `SettingsRepository` interface. Every platform only provides the place, and `AppDependencies` creates one store per process.
+- **Consequences**:
+  - *Positive*: New settings need no platform code.
+  - *Positive*: Unreadable data is replaced by the defaults instead of crashing the app.
+  - *Negative*: Settings are loaded asynchronously, so `ChessServerService` has to wait for them before the first request.
+  - *Negative*: On the web, DataStore defaults to the session storage, so the store has to be created with `WebLocalStorage`.

@@ -1,6 +1,7 @@
 package xyz.daaren.cheesse.ui.menu
 
 import io.ktor.client.plugins.ResponseException
+import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
@@ -63,6 +64,11 @@ internal class PendingOnlineGame(
 
 internal fun Throwable.asReadableMessage(defaultMessage: String): String =
     when (this) {
-        is ResponseException -> "$defaultMessage (${response.status.value})"
+        is ResponseException ->
+            when (response.status) {
+                HttpStatusCode.NotFound -> "This lobby does not exist. Ask your opponent for a new link."
+                HttpStatusCode.Conflict -> "This game already has two players"
+                else -> "$defaultMessage (${response.status.value})"
+            }
         else -> message ?: defaultMessage
     }

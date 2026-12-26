@@ -11,7 +11,7 @@
 
 ## 2. Commands
 - **Definition of done**: `./gradlew build` passes. CI (`.github/workflows/pr-check.yml`) runs exactly that plus an iOS `xcodebuild`. It includes ktlint and the arc42 sync check.
-- **Build**: `./gradlew assemble` (skip tests) · `./gradlew :server:bootJar` · `./gradlew :androidApp:assembleDebug` · `./gradlew :composeApp:wasmJsBrowserDistribution` · `./gradlew packageUberJarForCurrentOS`
+- **Build**: `./gradlew assemble` (skip tests) · `./gradlew :server:bootJar` · `./gradlew :androidApp:assembleDebug` · `./gradlew :composeApp:wasmJsBrowserDistribution` · `./gradlew :composeApp:packageReleaseUberJarForCurrentOS` (minified, see `composeApp/proguard-rules.pro`)
 - **Run**:
   - Database: `docker compose up -d`
   - Server: `./gradlew :server:bootRun` (port 8080)
@@ -21,7 +21,7 @@
   - All: `./gradlew test`
   - Server: `./gradlew :server:test --tests "xyz.daaren.cheesse.GameAuthIntegrationTest.<test name>"`
   - Shared: `./gradlew :shared:allTests`, or one class: `./gradlew :shared:jvmTest --tests xyz.daaren.cheesse.domain.chess.ChessEngineAdapterTest`
-  - Client: `./gradlew :composeApp:jvmTest --tests xyz.daaren.cheesse.GameSessionTest`
+  - Client: `./gradlew :composeApp:jvmTest --tests xyz.daaren.cheesse.GameSessionTest` (`jvmTest` also contains Compose UI tests, `webTest` runs with `:composeApp:wasmJsBrowserTest`)
 - **Lint**: `./gradlew ktlintCheck` / `./gradlew ktlintFormat`
 - **arc42 unified doc**: `./gradlew arc42Assemble` (regenerate) / `./gradlew arc42Check` (verify)
 
