@@ -519,6 +519,7 @@ Resignation and abandonment work the same way: the change finishes the game if i
 | `GameEndAnnouncer` | Broadcasts `GameEnded` and stops all timers of the game. |
 | `GameTimers` | Runs delayed actions under the lock of their game, in memory. |
 | `ConnectionHeartbeat` | Pings the client and closes the connection when it shows no sign of life. |
+| `GameCleanupJob` | Regularly deletes abandoned lobbies and games that nobody is connected to. |
 | `GameLocks` | Handles the events of one game one after the other, so messages arrive in the order in which the changes were saved. |
 
 - On connect, the player receives a `Snapshot`. If both colors are connected, `GameStart` is broadcast. Two connections of the same player do not start a game.
@@ -780,7 +781,7 @@ sequenceDiagram
     Coord-->>Black: Move(clock.running = BLACK)
     Note over Black: Does not move in time
     Timers->>Clocks: check(game)
-    Clocks->>GPS: timeOut(gameId)
+    Clocks->>GPS: settle(gameId)
     GPS-->>Clocks: White wins on TIMEOUT
     Clocks-->>White: GameEnded(outcome)
     Clocks-->>Black: GameEnded(outcome)
@@ -869,6 +870,9 @@ The Spring Boot backend is compiled into a standalone executable JAR:
 | `cheesse.game.disconnect-grace` | `60s` | How long a disconnected player may stay away before losing the game |
 | `cheesse.websocket.ping-interval` | `20s` | How often the server pings every client |
 | `cheesse.websocket.idle-timeout` | `45s` | How long a client may send nothing, not even a pong, before its connection is closed |
+| `cheesse.cleanup.interval` | `1h` | Time between two runs of the cleanup job. The first run is one minute after the start |
+| `cheesse.cleanup.lobby-age` | `24h` | Age at which a lobby without an opponent is deleted |
+| `cheesse.cleanup.game-age` | `24h` | Time without a move after which a running game is deleted |
 
 ---
 
@@ -1112,6 +1116,8 @@ Status and result (`status`, `winner`, `end_reason`), `created_at`, `updated_at`
 
 - **Schema Evolution**: `schema.sql` runs on every startup (`spring.sql.init.mode: always`), so schema changes are written as idempotent `ALTER TABLE ... IF NOT EXISTS` statements below the `CREATE TABLE`. `fen` is a cached copy of the position reached by replaying `start_fen` + `move_history`.
 
+- **Cleanup**: `GameCleanupJob` (`@Scheduled`, as a suspending function) deletes `WAITING` games by `created_at` and `ACTIVE` games by `updated_at`. `FINISHED` games are kept permanently. It skips games with a connected player, and the `DELETE` repeats status and age, so a join or move in the meantime wins. An `ACTIVE` game that is already over on the board or on time is stored as `FINISHED` instead.
+
 - **Atomic Seat Assignment**: Concurrency-safe SQL queries ensure that two players attempting to join the same match simultaneously cannot double-claim a seat:
   ```sql
   UPDATE games
@@ -1336,7 +1342,7 @@ This section outlines known technical risks, architectural trade-offs, and track
 | **R-01** | **In-Memory Session Registry (Horizontal Scaling Limit)** | Medium | `GameConnectionRegistry` keeps WebSocket connections in memory, and `GameLocks` orders the messages of a game in memory. If the backend is scaled horizontally across multiple instances behind a load balancer, two players in the same game connected to different backend instances cannot exchange messages. | Introduce a Redis Pub/Sub or RabbitMQ messaging broker to distribute WebSocket broadcasts across multiple backend nodes. |
 | **R-02** | **Threefold Repetition Detection via FEN Alone** | Resolved | A FEN string does not capture earlier positions, so threefold repetition was never detected. | Resolved by ADR-007: games persist `start_fen` + `move_history` and the adapter replays the full history. Games started before the migration only count repetitions from the position they had at migration time. |
 | **R-05** | **Full History Replay per Move** | Low | Every `applyMove` / `getBoardState` call replays the entire game, so cost grows linearly with game length. Measured on the desktop JVM, `applyMove` takes about 0.3 ms at ply 80 and 1.5 ms at ply 300. | If profiling shows a problem, cache a live `ChessGame` per game session inside the adapter layer. |
-| **R-03** | **Unbounded Database Growth from Abandoned Lobbies** | Medium | When users create games but never share the `joinToken`, or when players abandon games midway through, entries remain in the `games` table indefinitely. | Implement a background scheduled cleanup job (`@Scheduled`) to evict or archive inactive games older than 24 hours. |
+| **R-03** | **Unbounded Database Growth from Abandoned Lobbies** | Resolved | Lobbies that nobody joined and games that nobody finished remained in the `games` table indefinitely. | Resolved: `GameCleanupJob` deletes them after 24 hours. Finished games are kept on purpose. |
 | **R-04** | **Reconnection & Network Flakiness** | Resolved | A brief network loss drops the WebSocket, and the client did not recover from it. | Resolved: `ReconnectingGameConnection` retries with exponential backoff and the same `playerToken`, and the server's `Snapshot` restores the game. Resuming after an app restart or page reload is not supported. |
 
 ---

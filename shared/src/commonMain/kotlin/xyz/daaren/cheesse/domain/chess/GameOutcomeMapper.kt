@@ -13,3 +13,6 @@ fun ChessGameResult.toOutcome(): GameOutcome? =
         ChessGameResult.Draw.FiftyMoveRule -> GameOutcome(null, GameEndReason.FIFTY_MOVE_RULE)
         ChessGameResult.Draw.InsufficientMaterial -> GameOutcome(null, GameEndReason.INSUFFICIENT_MATERIAL)
     }
+
+/** How the game ended on the board, or null if it can continue. */
+fun ChessEngineAdapter.outcomeOf(history: ChessGameHistory): GameOutcome? = getBoardState(history).gameResult.toOutcome()

@@ -23,7 +23,7 @@ Work through these in order.
 - [x] [07: Resign an online game](issues/07-resigning.md) (needs 02, 03)
 - [x] [08: Time controls: server clock](issues/08-time-control-server.md) (needs 02, 03)
 - [x] [09: Time controls: selection and clock display](issues/09-time-control-client.md) (needs 08)
-- [ ] [10: Delete abandoned lobbies and games](issues/10-game-cleanup.md) (needs 02)
+- [x] [10: Delete abandoned lobbies and games](issues/10-game-cleanup.md) (needs 02)
 
 ## Board and history
 - [ ] [11: Fix pieces getting stuck after a trackpad drag](issues/11-stuck-piece-after-drag.md) (needs a Mac to verify)

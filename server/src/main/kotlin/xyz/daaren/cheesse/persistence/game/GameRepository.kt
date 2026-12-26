@@ -1,5 +1,6 @@
 package xyz.daaren.cheesse.persistence.game
 
+import kotlinx.coroutines.flow.Flow
 import org.springframework.data.r2dbc.repository.Modifying
 import org.springframework.data.r2dbc.repository.Query
 import org.springframework.data.repository.kotlin.CoroutineCrudRepository
@@ -44,5 +45,31 @@ interface GameRepository : CoroutineCrudRepository<GameEntity, Long> {
         playerId: Long,
         playerToken: UUID,
         now: Instant,
+    ): Int
+
+    @Query(
+        """
+        SELECT * FROM games
+        WHERE (status = 'WAITING' AND created_at < :lobbyCreatedBefore)
+           OR (status = 'ACTIVE' AND updated_at < :gameUpdatedBefore)
+        """,
+    )
+    fun findAbandoned(
+        lobbyCreatedBefore: Instant,
+        gameUpdatedBefore: Instant,
+    ): Flow<GameEntity>
+
+    @Modifying
+    @Query("DELETE FROM games WHERE id = :gameId AND status = 'WAITING' AND created_at < :createdBefore")
+    suspend fun deleteLobby(
+        gameId: Long,
+        createdBefore: Instant,
+    ): Int
+
+    @Modifying
+    @Query("DELETE FROM games WHERE id = :gameId AND status = 'ACTIVE' AND updated_at < :updatedBefore")
+    suspend fun deleteInactiveGame(
+        gameId: Long,
+        updatedBefore: Instant,
     ): Int
 }

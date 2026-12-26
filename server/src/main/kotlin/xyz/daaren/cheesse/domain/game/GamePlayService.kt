@@ -30,8 +30,8 @@ class GamePlayService(
         color: PlayerColor,
     ): GameOutcome? = gameStore.update(gameId) { rules.endEarly(it, GameOutcome(color.opposite(), GameEndReason.ABANDONMENT)) }
 
-    /** Ends the game if a clock has reached zero. Returns null if there is time left. */
-    suspend fun timeOut(gameId: Long): GameOutcome? = gameStore.update(gameId) { rules.timeOut(it) }
+    /** Finishes a game that is over on the board or on time, but still active. Returns null if it is not over. */
+    suspend fun settle(gameId: Long): GameOutcome? = gameStore.update(gameId) { rules.settle(it) }
 
     /** Returns null if there is no clock to start, or if it has been started before. */
     suspend fun startClock(gameId: Long): Game? = gameStore.update(gameId) { game -> timekeeper.start(game).let { GameChange(it, it) } }

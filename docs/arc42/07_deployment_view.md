@@ -62,6 +62,9 @@ The Spring Boot backend is compiled into a standalone executable JAR:
 | `cheesse.game.disconnect-grace` | `60s` | How long a disconnected player may stay away before losing the game |
 | `cheesse.websocket.ping-interval` | `20s` | How often the server pings every client |
 | `cheesse.websocket.idle-timeout` | `45s` | How long a client may send nothing, not even a pong, before its connection is closed |
+| `cheesse.cleanup.interval` | `1h` | Time between two runs of the cleanup job. The first run is one minute after the start |
+| `cheesse.cleanup.lobby-age` | `24h` | Age at which a lobby without an opponent is deleted |
+| `cheesse.cleanup.game-age` | `24h` | Time without a move after which a running game is deleted |
 
 ---
 

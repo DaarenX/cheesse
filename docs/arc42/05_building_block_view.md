@@ -242,6 +242,7 @@ Resignation and abandonment work the same way: the change finishes the game if i
 | `GameEndAnnouncer` | Broadcasts `GameEnded` and stops all timers of the game. |
 | `GameTimers` | Runs delayed actions under the lock of their game, in memory. |
 | `ConnectionHeartbeat` | Pings the client and closes the connection when it shows no sign of life. |
+| `GameCleanupJob` | Regularly deletes abandoned lobbies and games that nobody is connected to. |
 | `GameLocks` | Handles the events of one game one after the other, so messages arrive in the order in which the changes were saved. |
 
 - On connect, the player receives a `Snapshot`. If both colors are connected, `GameStart` is broadcast. Two connections of the same player do not start a game.

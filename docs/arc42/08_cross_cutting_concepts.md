@@ -230,6 +230,8 @@ Status and result (`status`, `winner`, `end_reason`), `created_at`, `updated_at`
 
 - **Schema Evolution**: `schema.sql` runs on every startup (`spring.sql.init.mode: always`), so schema changes are written as idempotent `ALTER TABLE ... IF NOT EXISTS` statements below the `CREATE TABLE`. `fen` is a cached copy of the position reached by replaying `start_fen` + `move_history`.
 
+- **Cleanup**: `GameCleanupJob` (`@Scheduled`, as a suspending function) deletes `WAITING` games by `created_at` and `ACTIVE` games by `updated_at`. `FINISHED` games are kept permanently. It skips games with a connected player, and the `DELETE` repeats status and age, so a join or move in the meantime wins. An `ACTIVE` game that is already over on the board or on time is stored as `FINISHED` instead.
+
 - **Atomic Seat Assignment**: Concurrency-safe SQL queries ensure that two players attempting to join the same match simultaneously cannot double-claim a seat:
   ```sql
   UPDATE games

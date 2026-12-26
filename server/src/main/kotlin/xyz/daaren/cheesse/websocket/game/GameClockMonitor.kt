@@ -32,7 +32,7 @@ class GameClockMonitor(
     suspend fun check(game: Game): Game {
         val timeLeft = timekeeper.timeLeft(game)
         if (timeLeft == null || timeLeft > Duration.ZERO) return game.also { watch(it) }
-        gamePlayService.timeOut(game.id)?.let { announcer.gameEnded(game.id, it) }
+        gamePlayService.settle(game.id)?.let { announcer.gameEnded(game.id, it) }
         return gameService.getGame(game.id)
     }
 }

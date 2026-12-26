@@ -6,9 +6,8 @@ import xyz.daaren.cheesse.api.GameOutcome
 import xyz.daaren.cheesse.api.GameStatus
 import xyz.daaren.cheesse.api.PlayerColor
 import xyz.daaren.cheesse.domain.chess.ChessEngineAdapter
-import xyz.daaren.cheesse.domain.chess.ChessGameHistory
 import xyz.daaren.cheesse.domain.chess.ChessMoveResult
-import xyz.daaren.cheesse.domain.chess.toOutcome
+import xyz.daaren.cheesse.domain.chess.outcomeOf
 
 /** Decides what an action does to a game, without saving anything. */
 @Component
@@ -24,7 +23,7 @@ class GameRules(
     ): GameChange<PlayerActionResult> =
         when {
             game.status != GameStatus.ACTIVE -> notRunning(game)
-            timekeeper.timeoutOutcome(game) != null -> timeOut(game).asPlayerAction(game)
+            timekeeper.timeoutOutcome(game) != null -> settle(game).asPlayerAction(game)
             chessEngineAdapter.activePlayerColor(game.fen) != color -> GameChange(PlayerActionResult.NotYourTurn)
             else -> play(game, moveUci)
         }
@@ -43,12 +42,12 @@ class GameRules(
         outcome: GameOutcome,
     ): GameChange<GameOutcome?> {
         if (game.status != GameStatus.ACTIVE) return GameChange(null)
-        val actual = boardOutcome(game.history) ?: timekeeper.timeoutOutcome(game) ?: outcome
+        val actual = reachedOutcome(game) ?: outcome
         return GameChange(actual, finish(game, actual))
     }
 
-    /** Does nothing if there is time left. */
-    fun timeOut(game: Game): GameChange<GameOutcome?> = timekeeper.timeoutOutcome(game)?.let { endEarly(game, it) } ?: GameChange(null)
+    /** Stores a result that was already reached, but that nobody noticed. Does nothing if there is none. */
+    fun settle(game: Game): GameChange<GameOutcome?> = reachedOutcome(game)?.let { endEarly(game, it) } ?: GameChange(null)
 
     private fun GameChange<GameOutcome?>.asPlayerAction(game: Game): GameChange<PlayerActionResult> =
         if (result == null) notRunning(game) else GameChange(PlayerActionResult.GameEnded(result), updated)
@@ -62,7 +61,8 @@ class GameRules(
     ): GameChange<PlayerActionResult> =
         when (val moveResult = chessEngineAdapter.applyMove(game.history, moveUci)) {
             is ChessMoveResult.IllegalMove -> GameChange(PlayerActionResult.IllegalMove(moveUci))
-            is ChessMoveResult.GameOver -> finishLegacyGame(game, moveResult)
+            // Games that ended before the status column existed were migrated as active.
+            is ChessMoveResult.GameOver -> settle(game).let { GameChange(PlayerActionResult.GameOver(it.result!!), it.updated) }
             is ChessMoveResult.Success -> afterMove(game, moveResult).let { GameChange(PlayerActionResult.Success(it), it) }
         }
 
@@ -71,19 +71,10 @@ class GameRules(
         move: ChessMoveResult.Success,
     ): Game {
         val moved = game.copy(fen = move.fen, pgn = move.pgn, history = move.history, clock = timekeeper.afterMove(game))
-        return boardOutcome(move.history)?.let { finish(moved, it) } ?: moved
+        return chessEngineAdapter.outcomeOf(move.history)?.let { finish(moved, it) } ?: moved
     }
 
-    /** Games that ended before the status column existed were migrated as active. */
-    private fun finishLegacyGame(
-        game: Game,
-        moveResult: ChessMoveResult.GameOver,
-    ): GameChange<PlayerActionResult> {
-        val outcome = moveResult.gameResult.toOutcome() ?: error("Game ${game.id} is over without an outcome")
-        return GameChange(PlayerActionResult.GameOver(outcome), finish(game, outcome))
-    }
-
-    private fun boardOutcome(history: ChessGameHistory): GameOutcome? = chessEngineAdapter.getBoardState(history).gameResult.toOutcome()
+    private fun reachedOutcome(game: Game): GameOutcome? = chessEngineAdapter.outcomeOf(game.history) ?: timekeeper.timeoutOutcome(game)
 
     private fun finish(
         game: Game,

@@ -254,7 +254,7 @@ sequenceDiagram
     Coord-->>Black: Move(clock.running = BLACK)
     Note over Black: Does not move in time
     Timers->>Clocks: check(game)
-    Clocks->>GPS: timeOut(gameId)
+    Clocks->>GPS: settle(gameId)
     GPS-->>Clocks: White wins on TIMEOUT
     Clocks-->>White: GameEnded(outcome)
     Clocks-->>Black: GameEnded(outcome)
