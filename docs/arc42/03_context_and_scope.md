@@ -75,7 +75,7 @@ graph LR
 |---|---|---|---|---|---|
 | `POST` | `/games` | `{"color": "WHITE" \| "BLACK" \| "RANDOM"}` | `{"gameId": Long, "joinToken": UUID, "playerId": Long, "playerToken": UUID, "color": "WHITE" \| "BLACK"}` | `201 Created` | Creates a new game session. Allocates join token and host seat. |
 | `POST` | `/games/join` | `{"token": "UUID"}` | `{"gameId": Long, "playerId": Long, "playerToken": UUID, "color": "WHITE" \| "BLACK"}` | `200 OK` / `404 Not Found` / `409 Conflict` | Claims the vacant seat in an existing lobby using the join token. |
-| `GET` | `/games/{id}` | *None* | `{"id": Long, "fen": String, "pgn": String, "whitePlayerId": Long?, "blackPlayerId": Long?}` | `200 OK` / `404 Not Found` | Queries current game state by ID. |
+| `GET` | `/games/{id}` | *None* | `{"id": Long, "fen": String, "pgn": String, "whitePlayerId": Long?, "blackPlayerId": Long?, "status": "WAITING" \| "ACTIVE" \| "FINISHED", "outcome": {"winner": "WHITE" \| "BLACK" \| null, "reason": GameEndReason}?}` | `200 OK` / `404 Not Found` | Queries current game state by ID. |
 
 #### 2. Real-Time Protocol (WebSocket, Port 8080)
 
@@ -86,7 +86,7 @@ graph LR
 - **Server to Client Messages (`ServerMessage`)**:
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.GameStart"}`: Broadcast once both player sessions are active.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Move", "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1", "startFen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "movesUci": ["e2e4"]}`: Broadcast after a valid move, carrying the full move history.
-  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Error", "message": "It is not your turn"}`: Unicast reply on illegal action (also `Illegal move: ...` and `Game is over: ...`).
+  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Error", "message": "It is not your turn"}`: Unicast reply on illegal action (also `Illegal move: ...`, `Waiting for an opponent to join` and `Game is over: ...`).
 
 #### 3. Database Interface (R2DBC, Port 5432)
 

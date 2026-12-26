@@ -16,6 +16,7 @@ import xyz.daaren.cheesse.api.ClientMessage
 import xyz.daaren.cheesse.api.ServerMessage
 import xyz.daaren.cheesse.domain.game.AuthenticatedParticipant
 import xyz.daaren.cheesse.domain.game.Game
+import xyz.daaren.cheesse.domain.game.GamePlayService
 import xyz.daaren.cheesse.domain.game.GameService
 import xyz.daaren.cheesse.domain.game.MoveExecutionResult
 import java.util.concurrent.ConcurrentHashMap
@@ -23,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
 @Component
 class GameSessionWebSocketHandler(
     private val gameService: GameService,
+    private val gamePlayService: GamePlayService,
 ) : WebSocketHandler {
     private val logger = LoggerFactory.getLogger(GameSessionWebSocketHandler::class.java)
     private val sessionsByGameId = ConcurrentHashMap<Long, MutableSet<WebSocketSession>>()
@@ -143,20 +145,18 @@ class GameSessionWebSocketHandler(
 
         return mono {
             when (
-                val result =
-                    gameService.executeMove(
-                        gameId = participant.gameId,
-                        playerId = participant.playerId,
-                        playerColor = participant.color,
-                        moveUci = moveMessage.moveUci,
-                    )
+                val result = gamePlayService.executeMove(participant, moveMessage.moveUci)
             ) {
                 is MoveExecutionResult.Success -> {
                     SessionAction.Broadcast(serverMessagePayload(result.game.toMoveMessage()))
                 }
 
                 is MoveExecutionResult.GameOver -> {
-                    SessionAction.Reply(errorPayload("Game is over: ${result.gameResult}"))
+                    SessionAction.Reply(errorPayload("Game is over: ${result.outcome.reason}"))
+                }
+
+                is MoveExecutionResult.WaitingForOpponent -> {
+                    SessionAction.Reply(errorPayload("Waiting for an opponent to join"))
                 }
 
                 is MoveExecutionResult.NotYourTurn -> {

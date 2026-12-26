@@ -1,7 +1,7 @@
 package xyz.daaren.cheesse.domain.game
 
+import xyz.daaren.cheesse.api.GameOutcome
 import xyz.daaren.cheesse.api.PlayerColor
-import xyz.daaren.cheesse.domain.chess.ChessGameResult
 import java.util.UUID
 
 data class CreatedGame(
@@ -30,6 +30,8 @@ sealed interface MoveExecutionResult {
         val game: Game,
     ) : MoveExecutionResult
 
+    data object WaitingForOpponent : MoveExecutionResult
+
     data object NotYourTurn : MoveExecutionResult
 
     data class IllegalMove(
@@ -37,7 +39,7 @@ sealed interface MoveExecutionResult {
     ) : MoveExecutionResult
 
     data class GameOver(
-        val gameResult: ChessGameResult,
+        val outcome: GameOutcome,
     ) : MoveExecutionResult
 
     data object GameNotFound : MoveExecutionResult

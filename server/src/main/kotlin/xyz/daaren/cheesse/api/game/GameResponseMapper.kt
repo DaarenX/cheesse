@@ -14,6 +14,8 @@ internal fun Game.toResponse(): GameResponse =
         pgn = pgn,
         whitePlayerId = whiteSeat?.playerId,
         blackPlayerId = blackSeat?.playerId,
+        status = status,
+        outcome = outcome,
     )
 
 internal fun CreatedGame.toResponse(): CreateGameResponse =

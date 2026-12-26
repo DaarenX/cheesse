@@ -119,3 +119,21 @@ This section records significant architectural decisions (ADRs) made in Cheesse,
   - *Positive*: Colors and timings are changed in one place, and screens contain less styling code.
   - *Negative*: The four Nunito weights add roughly 530 KB to every client bundle (most noticeable for the web build).
   - *Negative*: Custom components must be kept in step with Material 3 updates.
+
+---
+
+## ADR-009: Persist Game Status and Outcome with Optimistic Locking
+
+- **Status**: Accepted
+- **Date**: 2026-12-26
+- **Context**: Whether a game was over was recomputed by replaying its history. That cannot express results that are not on the board (resignation, timeout, abandonment), and without timestamps nothing could expire. `executeMove` also loaded, computed and saved the whole row without a lock, so two concurrent writes, or a join during a move, could overwrite each other.
+- **Options Considered**:
+  1. Pessimistic row locks (`SELECT ... FOR UPDATE`): simple semantics, but holds a transaction and a pooled connection while the engine replays the game.
+  2. Optimistic locking with a `version` column and a bounded retry: no locks are held, and conflicts are rare because players alternate.
+  3. An in-memory lock per game: fast, but does not protect against a second server instance (see R-01) or against queries outside the lock.
+- **Decision**: Use option 2. `games` gets `status`, `winner`, `end_reason`, `created_at`, `updated_at` and `version`. State changes are pure functions evaluated by `GameStore.update`, which reloads and re-evaluates up to five times when the version check fails.
+- **Consequences**:
+  - *Positive*: Joins, moves and later server-side endings cannot overwrite each other.
+  - *Positive*: Results that are not on the board can be stored, and old games can be found by age.
+  - *Negative*: Custom update queries must maintain `status`, `updated_at` and `version` themselves.
+  - *Negative*: Games that ended before the migration are stored as `ACTIVE` until someone tries to move or the cleanup job replays them.

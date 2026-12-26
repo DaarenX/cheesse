@@ -5,7 +5,7 @@
 - **Stack**: Kotlin Multiplatform, Compose Multiplatform, Spring Boot (WebFlux + R2DBC), PostgreSQL, Voyager (navigation), Kodein DI, Ktor Client, `xyz.daaren:chess-core` (own chess engine fork). Versions live in `gradle/libs.versions.toml`.
 - **Modules**:
   - `shared/`: API DTOs and WebSocket messages (`api/`), the chess engine abstraction (`domain/chess/ChessEngineAdapter`, `DefaultChessEngineAdapter`), `kotlinx.serialization` models.
-  - `server/`: Spring WebFlux backend. REST in `api/game/`, WebSocket in `websocket/game/GameSessionWebSocketHandler.kt`, business logic in `domain/game/GameService.kt`, R2DBC persistence in `persistence/game/`.
+  - `server/`: Spring WebFlux backend. REST in `api/game/`, WebSocket in `websocket/game/GameSessionWebSocketHandler.kt`, business logic in `domain/game/` (`GameService`: create, join, authenticate; `GamePlayService`: moves; all state changes go through `GameStore.update`), R2DBC persistence in `persistence/game/`.
   - `composeApp/`: Compose Multiplatform client. Screens + Voyager `ScreenModel`s in `ui/`, networking in `data/` and `network/`. Web source set is `webMain`.
   - `androidApp/`: Android host (`MainActivity`). `iosApp/`: Xcode project wrapping `MainViewController`.
 

@@ -28,7 +28,7 @@ description: Reproduce a Cheesse bug with a failing test (server integration tes
 
 Call paths:
 - REST: `GameController` → `GameService` → `GameRepository` (errors mapped by `GameExceptionHandler`).
-- WebSocket: `GameSessionWebSocketHandler` authenticates the `playerToken` query param via `GameService.authenticateParticipant`, then passes moves to `GameService.executeMove`, which checks turn and legality via `ChessEngineAdapter` and persists. Results become `SessionAction.Broadcast` / `Reply` / `Close`.
+- WebSocket: `GameSessionWebSocketHandler` authenticates the `playerToken` query param via `GameService.authenticateParticipant`, then passes moves to `GamePlayService.executeMove`, which checks status, turn and legality via `ChessEngineAdapter` and persists through `GameStore.update`. Results become `SessionAction.Broadcast` / `Reply` / `Close`.
 - Live sessions are tracked in memory per game (`sessionsByGameId`), so they are lost on restart and not shared across instances.
 
 Moves are UCI strings (`e2e4`); board state is FEN.

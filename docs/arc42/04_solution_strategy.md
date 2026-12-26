@@ -54,5 +54,5 @@ The client user interface follows unidirectional data flow:
 To prevent tight coupling between WebSockets, REST, business rules, client UI, and persistence:
 - **Shared Domain & Engine Adapter**: `ChessEngineAdapter` in `:shared` encapsulates the third-party `chess-core` library behind a clean domain interface (`applyMove`, `activePlayerColor`, `getBoardState`, operating on a replayable `ChessGameHistory`), isolating third-party engine logic and domain types (`ChessPiece`, `ChessSquare`, `ChessMove`, `ChessGameResult`) from both server and client presentation layers.
 - **Presentation Layer**: `GameController` (REST) and `GameSessionWebSocketHandler` (WebSocket). Handlers only interact with domain services.
-- **Server Domain Layer**: `GameService` acts as the core application orchestrator. It manages game lifecycle, player token verification, and move coordination.
+- **Server Domain Layer**: `GameService` manages the game lifecycle and player token verification, `GamePlayService` decides what happens in a running game, and `GameStore` saves changes with optimistic locking.
 - **Persistence Layer**: `GameRepository` manages non-blocking SQL queries and entity persistence (`GameEntity`).

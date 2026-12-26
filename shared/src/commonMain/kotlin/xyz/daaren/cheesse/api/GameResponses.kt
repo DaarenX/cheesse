@@ -9,6 +9,8 @@ data class GameResponse(
     val pgn: String,
     val whitePlayerId: Long?,
     val blackPlayerId: Long?,
+    val status: GameStatus? = null,
+    val outcome: GameOutcome? = null,
 )
 
 @Serializable

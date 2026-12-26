@@ -3,9 +3,11 @@ package xyz.daaren.cheesse
 import kotlinx.coroutines.runBlocking
 import org.springframework.beans.factory.annotation.Autowired
 import xyz.daaren.cheesse.api.GameColorPreference
-import xyz.daaren.cheesse.api.PlayerColor
-import xyz.daaren.cheesse.domain.chess.ChessGameResult
+import xyz.daaren.cheesse.api.GameEndReason
+import xyz.daaren.cheesse.api.GameOutcome
+import xyz.daaren.cheesse.domain.game.AuthenticatedParticipant
 import xyz.daaren.cheesse.domain.game.CreatedGame
+import xyz.daaren.cheesse.domain.game.GamePlayService
 import xyz.daaren.cheesse.domain.game.GameService
 import xyz.daaren.cheesse.domain.game.JoinedGame
 import xyz.daaren.cheesse.domain.game.MoveExecutionResult
@@ -20,6 +22,9 @@ class GameRepetitionIntegrationTest : ServerIntegrationTest() {
 
     @Autowired
     private lateinit var gameService: GameService
+
+    @Autowired
+    private lateinit var gamePlayService: GamePlayService
 
     @Test
     fun `move history is persisted across moves`() =
@@ -38,8 +43,8 @@ class GameRepetitionIntegrationTest : ServerIntegrationTest() {
             val (created, joined) = startGame()
             playMoves(created, joined, knightShuffle)
 
-            val result = gameService.executeMove(created.gameId, created.playerId, PlayerColor.WHITE, "e2e4")
-            assertEquals(MoveExecutionResult.GameOver(ChessGameResult.Draw.ThreefoldRepetition), result)
+            val result = gamePlayService.executeMove(created.asParticipant(), "e2e4")
+            assertEquals(MoveExecutionResult.GameOver(GameOutcome(null, GameEndReason.THREEFOLD_REPETITION)), result)
         }
 
     @Test
@@ -65,9 +70,12 @@ class GameRepetitionIntegrationTest : ServerIntegrationTest() {
         moves: List<String>,
     ) {
         moves.forEachIndexed { index, moveUci ->
-            val (playerId, color) =
-                if (index % 2 == 0) white.playerId to PlayerColor.WHITE else black.playerId to PlayerColor.BLACK
-            assertIs<MoveExecutionResult.Success>(gameService.executeMove(white.gameId, playerId, color, moveUci))
+            val player = if (index % 2 == 0) white.asParticipant() else black.asParticipant()
+            assertIs<MoveExecutionResult.Success>(gamePlayService.executeMove(player, moveUci))
         }
     }
+
+    private fun CreatedGame.asParticipant() = AuthenticatedParticipant(gameId, playerId, color)
+
+    private fun JoinedGame.asParticipant() = AuthenticatedParticipant(gameId, playerId, color)
 }

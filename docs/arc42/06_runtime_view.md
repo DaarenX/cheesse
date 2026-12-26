@@ -99,25 +99,27 @@ sequenceDiagram
     participant Model as GameScreenModel
     participant Session as MultiplayerGameSession
     participant WSHandler as GameSessionWebSocketHandler
-    participant GS as GameService
+    participant GS as GamePlayService
     participant Engine as ChessEngineAdapter
-    participant Repo as GameRepository
+    participant Repo as GameStore
     participant OpponentSession as Opponent MultiplayerGameSession
 
     Player->>UI: Drags White Pawn e2 -> e4
     UI->>Model: makeMove("e2e4")
     Model->>Session: sendMove("e2e4")
     Session->>WSHandler: ClientMessage.Move("e2e4")
-    WSHandler->>GS: executeMove(gameId, playerId, WHITE, "e2e4")
-    GS->>Repo: findById(gameId)
-    Repo-->>GS: Current GameEntity (FEN, start FEN, move history)
+    WSHandler->>GS: executeMove(participant, "e2e4")
+    GS->>Repo: update(gameId)
+    Repo-->>GS: Current Game (status, FEN, history)
+    Note over GS: Rejects the move if the game is WAITING or FINISHED
     GS->>Engine: activePlayerColor(fen)
     Note over GS,Engine: Checks if active color matches WHITE
     GS->>Engine: applyMove(history, "e2e4")
     Note over GS,Engine: Replays history, rejects with GameOver if the game already ended
     Engine-->>GS: ChessMoveResult.Success(newHistory, newFen, newPgn)
-    GS->>Repo: save(gameEntity.withHistory(newHistory, newFen, newPgn))
-    Repo-->>GS: Saved Game
+    GS->>Repo: GameChange(Success, updated game)
+    Note over Repo: Saves with a version check. On a conflict it reloads and evaluates the move again
+    Repo-->>GS: MoveExecutionResult.Success
     GS-->>WSHandler: MoveExecutionResult.Success(savedGame)
     WSHandler-->>Session: WebSocket Broadcast: ServerMessage.Move(newFen, startFen, movesUci)
     WSHandler-->>OpponentSession: WebSocket Broadcast: ServerMessage.Move(newFen, startFen, movesUci)

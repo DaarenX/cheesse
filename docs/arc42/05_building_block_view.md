@@ -73,9 +73,10 @@ The `:shared` module provides the shared contracts, engine abstraction, and doma
   - `CreateGameRequest`: Encapsulates host color preference (`WHITE`, `BLACK`, `RANDOM`).
   - `JoinGameRequest`: Contains the target `token` string for joining a lobby.
 - **`xyz.daaren.cheesse.api.GameResponses`**:
-  - `GameResponse`: Returns game state (`id`, `fen`, `pgn`, player IDs).
+  - `GameResponse`: Returns game state (`id`, `fen`, `pgn`, player IDs, and the optional `status` and `outcome`).
   - `CreateGameResponse`: Returns credentials for lobby creator (`gameId`, `joinToken`, `playerId`, `playerToken`, `color`).
   - `JoinGameResponse`: Returns credentials for joining player (`gameId`, `playerId`, `playerToken`, `color`).
+- **`xyz.daaren.cheesse.api.GameOutcome`**: `GameStatus` (`WAITING`, `ACTIVE`, `FINISHED`), `GameEndReason` and `GameOutcome(winner, reason)`, where no winner means a draw. `ChessGameResult.toOutcome()` maps results on the board to it; resignation, timeout and abandonment only exist as outcomes.
 - **`xyz.daaren.cheesse.api.GameMoveMessage`**:
   - `ClientMessage`: Sealed class for inbound frames (`Move(moveUci: String)`).
   - `ServerMessage`: Sealed class for outbound frames (`Move(fen: String, startFen: String?, movesUci: List<String>)`, `Error(message: String)`, `GameStart`).
@@ -94,6 +95,8 @@ graph TD
 
     subgraph Domain Layer
         GS["GameService"]
+        GPS["GamePlayService"]
+        STORE["GameStore (optimistic locking)"]
         CEC["ChessEngineConfiguration (@Bean ChessEngineAdapter)"]
         GModels["Game, PlayerSeat, AuthenticatedParticipant, MoveExecutionResult"]
         GExceptions["GameNotFoundException, GameFullException"]
@@ -108,17 +111,23 @@ graph TD
     GC --> GS
     GEH -.->|Intercepts exceptions from| GC
     WS --> GS
-    GS --> CEC
+    WS --> GPS
+    GPS --> CEC
+    GPS --> STORE
+    GS --> STORE
     GS --> GR
+    STORE --> GR
     GR --> GE
     GPM -.->|Converts| GE
 ```
 
 - **`GameController`**: Spring WebFlux REST controller exposing `/games` endpoints. Methods are concise single expressions delegating directly to `GameService`.
 - **`GameExceptionHandler`**: `@RestControllerAdvice` converting domain exceptions into standardized HTTP responses (404 Not Found, 409 Conflict, 400 Bad Request).
-- **`GameSessionWebSocketHandler`**: WebSocket gateway managing concurrent socket sessions in `sessionsByGameId`. Delegates authentication and move execution to `GameService`.
-- **`GameService`**: Core domain service. Handles transactional lobby creation, atomic player seat assignments, token authentication, and move coordination.
-- **`ChessEngineConfiguration`**: Spring `@Configuration` defining a `@Bean` supplying the shared `DefaultChessEngineAdapter` to `GameService`.
+- **`GameSessionWebSocketHandler`**: WebSocket gateway managing concurrent socket sessions in `sessionsByGameId`. Delegates authentication to `GameService` and move execution to `GamePlayService`.
+- **`GameService`**: Creates, joins and looks up games: transactional lobby creation, atomic player seat assignments and token authentication.
+- **`GamePlayService`**: Decides what a move does to a game, including rejecting moves in `WAITING` and `FINISHED` games.
+- **`GameStore`**: Loads games and saves changes with optimistic locking and bounded retries.
+- **`ChessEngineConfiguration`**: Spring `@Configuration` defining a `@Bean` supplying the shared `DefaultChessEngineAdapter` to `GamePlayService`.
 - **`GameRepository`**: R2DBC repository executing reactive queries (`findByJoinToken`, atomic SQL queries `assignWhitePlayer` and `assignBlackPlayer`).
 
 ### 5.2.3 Whitebox `:composeApp`
@@ -180,49 +189,30 @@ graph TD
 
 ## 5.3 Level 3: Detailed Whitebox of Critical Components
 
-### 5.3.1 `GameService` & `ChessEngineAdapter`
+### 5.3.1 `GamePlayService`, `GameStore` & `ChessEngineAdapter`
 
-`GameService` isolates game state changes from presentation logic:
+A move is a pure function from the current `Game` to a `GameChange` (a result for the player, plus the new state if there is one). `GameStore` handles loading, saving and concurrency:
 
 ```kotlin
-// Execution pipeline for a player's move
-suspend fun executeMove(
-    gameId: Long,
-    playerId: Long,
-    playerColor: PlayerColor,
-    moveUci: String,
-): MoveExecutionResult {
-    val currentGameEntity = gameRepository.findById(gameId) ?: return MoveExecutionResult.GameNotFound
-    val currentGame = currentGameEntity.toDomainModel()
-
-    // 1. Verify turn order
-    if (chessEngineAdapter.activePlayerColor(currentGame.fen) != playerColor) {
-        return MoveExecutionResult.NotYourTurn
-    }
-
-    // 2. Authoritative engine move validation
-    // (the adapter replays the full move history, so draws by repetition are detected)
-    return when (val moveResult = chessEngineAdapter.applyMove(currentGame.history, moveUci)) {
-        is ChessMoveResult.IllegalMove -> MoveExecutionResult.IllegalMove(moveUci)
-        is ChessMoveResult.GameOver -> MoveExecutionResult.GameOver(moveResult.gameResult)
-        is ChessMoveResult.Success -> {
-            // 3. Commit new FEN/PGN and move history to database
-            val savedGame =
-                gameRepository
-                    .save(currentGameEntity.withHistory(moveResult.history, moveResult.fen, moveResult.pgn))
-                    .toDomainModel()
-            MoveExecutionResult.Success(savedGame)
-        }
-    }
-}
+suspend fun executeMove(player: AuthenticatedParticipant, moveUci: String): MoveExecutionResult =
+    gameStore.update(player.gameId) { game -> game.evaluateMove(player.color, moveUci) }
+        ?: MoveExecutionResult.GameNotFound
 ```
+
+`evaluateMove` checks in this order:
+
+1. The game is `WAITING` → `WaitingForOpponent`; it already has an outcome → `GameOver`.
+2. It is the other player's turn → `NotYourTurn`.
+3. The engine replays the full history and validates the move → `IllegalMove`, or `Success` with the new FEN, PGN and history. If the move ends the game, `FINISHED` and the outcome are part of the same write.
+
+`GameStore.update` saves with optimistic locking (`games.version`). If another write got in between, it reloads the game and evaluates the change again, at most five times (ADR-009).
 
 ### 5.3.2 `GameSessionWebSocketHandler` Connection Registry
 
 The WebSocket handler tracks active sessions per game using thread-safe data structures:
 - `sessionsByGameId = ConcurrentHashMap<Long, MutableSet<WebSocketSession>>()`
 - Upon session open: session is authenticated and added to `sessionsByGameId[gameId]`. If 2 sessions are active, `ServerMessage.GameStart` is broadcast.
-- Upon message arrival: `processMove` calls `gameService.executeMove` and resolves the appropriate `SessionAction`:
+- Upon message arrival: `processMove` calls `gamePlayService.executeMove` and resolves the appropriate `SessionAction`:
   - `SessionAction.Broadcast`: Send new board FEN and the full move history to all active sessions in the match.
   - `SessionAction.Reply`: Send error notice back to the acting session only.
   - `SessionAction.Close`: Terminate connection on unrecoverable violation (e.g. malformed JSON or invalid token).

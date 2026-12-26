@@ -122,7 +122,7 @@ class GameExceptionHandler {
 ### 8.4.2 WebSocket Layer (`SessionAction`)
 
 WebSocket errors are segregated into recoverable and unrecoverable failures:
-- **Recoverable (Turn or Move Violation, Game Already Over)**: Emits `SessionAction.Reply(ServerMessage.Error("It is not your turn"))` (or `"Illegal move: ..."`, `"Game is over: ..."`).
+- **Recoverable (Turn or Move Violation, Game Already Over)**: Emits `SessionAction.Reply(ServerMessage.Error("It is not your turn"))` (or `"Illegal move: ..."`, `"Waiting for an opponent to join"`, `"Game is over: ..."`).
 - **Unrecoverable (Auth Failure / Malformed JSON)**: Closes connection with standard WebSocket close codes (`1008 POLICY_VIOLATION` for auth, `1007 BAD_DATA` for malformed JSON).
 
 ---
@@ -177,12 +177,18 @@ ALTER TABLE games ALTER COLUMN start_fen SET NOT NULL;
 ALTER TABLE games ADD COLUMN IF NOT EXISTS move_history TEXT NOT NULL DEFAULT '';
 ```
 
+Status and result (`status`, `winner`, `end_reason`), `created_at`, `updated_at` and `version` are added the same way (ADR-009): add nullable, backfill, then set the default and `NOT NULL`. The full script is [`schema.sql`](../../server/src/main/resources/schema.sql).
+
+- **Status**: `WAITING` (created) → `ACTIVE` (both seats taken) → `FINISHED` (with `end_reason`, and `winner` unless it is a draw). A move that ends the game stores the move and the outcome in one write.
+- **Optimistic Locking**: `GameEntity.version` is a Spring Data `@Version`. All changes to a running game go through `GameStore.update`, which reloads and re-evaluates when another write came first. The seat assignment queries bypass this mechanism and increment `version` themselves.
+
 - **Schema Evolution**: `schema.sql` runs on every startup (`spring.sql.init.mode: always`), so schema changes are written as idempotent `ALTER TABLE ... IF NOT EXISTS` statements below the `CREATE TABLE`. `fen` is a cached copy of the position reached by replaying `start_fen` + `move_history`.
 
 - **Atomic Seat Assignment**: Concurrency-safe SQL queries ensure that two players attempting to join the same match simultaneously cannot double-claim a seat:
   ```sql
   UPDATE games
-  SET black_player_id = :playerId, black_player_token = :playerToken
+  SET black_player_id = :playerId, black_player_token = :playerToken,
+      status = 'ACTIVE', updated_at = :now, version = version + 1
   WHERE id = :gameId AND black_player_id IS NULL;
   ```
   If affected row count is not 1, a `GameFullException` is raised immediately.

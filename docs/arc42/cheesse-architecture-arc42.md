@@ -194,7 +194,7 @@ graph LR
 |---|---|---|---|---|---|
 | `POST` | `/games` | `{"color": "WHITE" \| "BLACK" \| "RANDOM"}` | `{"gameId": Long, "joinToken": UUID, "playerId": Long, "playerToken": UUID, "color": "WHITE" \| "BLACK"}` | `201 Created` | Creates a new game session. Allocates join token and host seat. |
 | `POST` | `/games/join` | `{"token": "UUID"}` | `{"gameId": Long, "playerId": Long, "playerToken": UUID, "color": "WHITE" \| "BLACK"}` | `200 OK` / `404 Not Found` / `409 Conflict` | Claims the vacant seat in an existing lobby using the join token. |
-| `GET` | `/games/{id}` | *None* | `{"id": Long, "fen": String, "pgn": String, "whitePlayerId": Long?, "blackPlayerId": Long?}` | `200 OK` / `404 Not Found` | Queries current game state by ID. |
+| `GET` | `/games/{id}` | *None* | `{"id": Long, "fen": String, "pgn": String, "whitePlayerId": Long?, "blackPlayerId": Long?, "status": "WAITING" \| "ACTIVE" \| "FINISHED", "outcome": {"winner": "WHITE" \| "BLACK" \| null, "reason": GameEndReason}?}` | `200 OK` / `404 Not Found` | Queries current game state by ID. |
 
 #### 2. Real-Time Protocol (WebSocket, Port 8080)
 
@@ -205,7 +205,7 @@ graph LR
 - **Server to Client Messages (`ServerMessage`)**:
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.GameStart"}`: Broadcast once both player sessions are active.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Move", "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1", "startFen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "movesUci": ["e2e4"]}`: Broadcast after a valid move, carrying the full move history.
-  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Error", "message": "It is not your turn"}`: Unicast reply on illegal action (also `Illegal move: ...` and `Game is over: ...`).
+  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Error", "message": "It is not your turn"}`: Unicast reply on illegal action (also `Illegal move: ...`, `Waiting for an opponent to join` and `Game is over: ...`).
 
 #### 3. Database Interface (R2DBC, Port 5432)
 
@@ -267,7 +267,7 @@ The client user interface follows unidirectional data flow:
 To prevent tight coupling between WebSockets, REST, business rules, client UI, and persistence:
 - **Shared Domain & Engine Adapter**: `ChessEngineAdapter` in `:shared` encapsulates the third-party `chess-core` library behind a clean domain interface (`applyMove`, `activePlayerColor`, `getBoardState`, operating on a replayable `ChessGameHistory`), isolating third-party engine logic and domain types (`ChessPiece`, `ChessSquare`, `ChessMove`, `ChessGameResult`) from both server and client presentation layers.
 - **Presentation Layer**: `GameController` (REST) and `GameSessionWebSocketHandler` (WebSocket). Handlers only interact with domain services.
-- **Server Domain Layer**: `GameService` acts as the core application orchestrator. It manages game lifecycle, player token verification, and move coordination.
+- **Server Domain Layer**: `GameService` manages the game lifecycle and player token verification, `GamePlayService` decides what happens in a running game, and `GameStore` saves changes with optimistic locking.
 - **Persistence Layer**: `GameRepository` manages non-blocking SQL queries and entity persistence (`GameEntity`).
 # 5. Building Block View
 
@@ -344,9 +344,10 @@ The `:shared` module provides the shared contracts, engine abstraction, and doma
   - `CreateGameRequest`: Encapsulates host color preference (`WHITE`, `BLACK`, `RANDOM`).
   - `JoinGameRequest`: Contains the target `token` string for joining a lobby.
 - **`xyz.daaren.cheesse.api.GameResponses`**:
-  - `GameResponse`: Returns game state (`id`, `fen`, `pgn`, player IDs).
+  - `GameResponse`: Returns game state (`id`, `fen`, `pgn`, player IDs, and the optional `status` and `outcome`).
   - `CreateGameResponse`: Returns credentials for lobby creator (`gameId`, `joinToken`, `playerId`, `playerToken`, `color`).
   - `JoinGameResponse`: Returns credentials for joining player (`gameId`, `playerId`, `playerToken`, `color`).
+- **`xyz.daaren.cheesse.api.GameOutcome`**: `GameStatus` (`WAITING`, `ACTIVE`, `FINISHED`), `GameEndReason` and `GameOutcome(winner, reason)`, where no winner means a draw. `ChessGameResult.toOutcome()` maps results on the board to it; resignation, timeout and abandonment only exist as outcomes.
 - **`xyz.daaren.cheesse.api.GameMoveMessage`**:
   - `ClientMessage`: Sealed class for inbound frames (`Move(moveUci: String)`).
   - `ServerMessage`: Sealed class for outbound frames (`Move(fen: String, startFen: String?, movesUci: List<String>)`, `Error(message: String)`, `GameStart`).
@@ -365,6 +366,8 @@ graph TD
 
     subgraph Domain Layer
         GS["GameService"]
+        GPS["GamePlayService"]
+        STORE["GameStore (optimistic locking)"]
         CEC["ChessEngineConfiguration (@Bean ChessEngineAdapter)"]
         GModels["Game, PlayerSeat, AuthenticatedParticipant, MoveExecutionResult"]
         GExceptions["GameNotFoundException, GameFullException"]
@@ -379,17 +382,23 @@ graph TD
     GC --> GS
     GEH -.->|Intercepts exceptions from| GC
     WS --> GS
-    GS --> CEC
+    WS --> GPS
+    GPS --> CEC
+    GPS --> STORE
+    GS --> STORE
     GS --> GR
+    STORE --> GR
     GR --> GE
     GPM -.->|Converts| GE
 ```
 
 - **`GameController`**: Spring WebFlux REST controller exposing `/games` endpoints. Methods are concise single expressions delegating directly to `GameService`.
 - **`GameExceptionHandler`**: `@RestControllerAdvice` converting domain exceptions into standardized HTTP responses (404 Not Found, 409 Conflict, 400 Bad Request).
-- **`GameSessionWebSocketHandler`**: WebSocket gateway managing concurrent socket sessions in `sessionsByGameId`. Delegates authentication and move execution to `GameService`.
-- **`GameService`**: Core domain service. Handles transactional lobby creation, atomic player seat assignments, token authentication, and move coordination.
-- **`ChessEngineConfiguration`**: Spring `@Configuration` defining a `@Bean` supplying the shared `DefaultChessEngineAdapter` to `GameService`.
+- **`GameSessionWebSocketHandler`**: WebSocket gateway managing concurrent socket sessions in `sessionsByGameId`. Delegates authentication to `GameService` and move execution to `GamePlayService`.
+- **`GameService`**: Creates, joins and looks up games: transactional lobby creation, atomic player seat assignments and token authentication.
+- **`GamePlayService`**: Decides what a move does to a game, including rejecting moves in `WAITING` and `FINISHED` games.
+- **`GameStore`**: Loads games and saves changes with optimistic locking and bounded retries.
+- **`ChessEngineConfiguration`**: Spring `@Configuration` defining a `@Bean` supplying the shared `DefaultChessEngineAdapter` to `GamePlayService`.
 - **`GameRepository`**: R2DBC repository executing reactive queries (`findByJoinToken`, atomic SQL queries `assignWhitePlayer` and `assignBlackPlayer`).
 
 ### 5.2.3 Whitebox `:composeApp`
@@ -451,49 +460,30 @@ graph TD
 
 ## 5.3 Level 3: Detailed Whitebox of Critical Components
 
-### 5.3.1 `GameService` & `ChessEngineAdapter`
+### 5.3.1 `GamePlayService`, `GameStore` & `ChessEngineAdapter`
 
-`GameService` isolates game state changes from presentation logic:
+A move is a pure function from the current `Game` to a `GameChange` (a result for the player, plus the new state if there is one). `GameStore` handles loading, saving and concurrency:
 
 ```kotlin
-// Execution pipeline for a player's move
-suspend fun executeMove(
-    gameId: Long,
-    playerId: Long,
-    playerColor: PlayerColor,
-    moveUci: String,
-): MoveExecutionResult {
-    val currentGameEntity = gameRepository.findById(gameId) ?: return MoveExecutionResult.GameNotFound
-    val currentGame = currentGameEntity.toDomainModel()
-
-    // 1. Verify turn order
-    if (chessEngineAdapter.activePlayerColor(currentGame.fen) != playerColor) {
-        return MoveExecutionResult.NotYourTurn
-    }
-
-    // 2. Authoritative engine move validation
-    // (the adapter replays the full move history, so draws by repetition are detected)
-    return when (val moveResult = chessEngineAdapter.applyMove(currentGame.history, moveUci)) {
-        is ChessMoveResult.IllegalMove -> MoveExecutionResult.IllegalMove(moveUci)
-        is ChessMoveResult.GameOver -> MoveExecutionResult.GameOver(moveResult.gameResult)
-        is ChessMoveResult.Success -> {
-            // 3. Commit new FEN/PGN and move history to database
-            val savedGame =
-                gameRepository
-                    .save(currentGameEntity.withHistory(moveResult.history, moveResult.fen, moveResult.pgn))
-                    .toDomainModel()
-            MoveExecutionResult.Success(savedGame)
-        }
-    }
-}
+suspend fun executeMove(player: AuthenticatedParticipant, moveUci: String): MoveExecutionResult =
+    gameStore.update(player.gameId) { game -> game.evaluateMove(player.color, moveUci) }
+        ?: MoveExecutionResult.GameNotFound
 ```
+
+`evaluateMove` checks in this order:
+
+1. The game is `WAITING` → `WaitingForOpponent`; it already has an outcome → `GameOver`.
+2. It is the other player's turn → `NotYourTurn`.
+3. The engine replays the full history and validates the move → `IllegalMove`, or `Success` with the new FEN, PGN and history. If the move ends the game, `FINISHED` and the outcome are part of the same write.
+
+`GameStore.update` saves with optimistic locking (`games.version`). If another write got in between, it reloads the game and evaluates the change again, at most five times (ADR-009).
 
 ### 5.3.2 `GameSessionWebSocketHandler` Connection Registry
 
 The WebSocket handler tracks active sessions per game using thread-safe data structures:
 - `sessionsByGameId = ConcurrentHashMap<Long, MutableSet<WebSocketSession>>()`
 - Upon session open: session is authenticated and added to `sessionsByGameId[gameId]`. If 2 sessions are active, `ServerMessage.GameStart` is broadcast.
-- Upon message arrival: `processMove` calls `gameService.executeMove` and resolves the appropriate `SessionAction`:
+- Upon message arrival: `processMove` calls `gamePlayService.executeMove` and resolves the appropriate `SessionAction`:
   - `SessionAction.Broadcast`: Send new board FEN and the full move history to all active sessions in the match.
   - `SessionAction.Reply`: Send error notice back to the acting session only.
   - `SessionAction.Close`: Terminate connection on unrecoverable violation (e.g. malformed JSON or invalid token).
@@ -599,25 +589,27 @@ sequenceDiagram
     participant Model as GameScreenModel
     participant Session as MultiplayerGameSession
     participant WSHandler as GameSessionWebSocketHandler
-    participant GS as GameService
+    participant GS as GamePlayService
     participant Engine as ChessEngineAdapter
-    participant Repo as GameRepository
+    participant Repo as GameStore
     participant OpponentSession as Opponent MultiplayerGameSession
 
     Player->>UI: Drags White Pawn e2 -> e4
     UI->>Model: makeMove("e2e4")
     Model->>Session: sendMove("e2e4")
     Session->>WSHandler: ClientMessage.Move("e2e4")
-    WSHandler->>GS: executeMove(gameId, playerId, WHITE, "e2e4")
-    GS->>Repo: findById(gameId)
-    Repo-->>GS: Current GameEntity (FEN, start FEN, move history)
+    WSHandler->>GS: executeMove(participant, "e2e4")
+    GS->>Repo: update(gameId)
+    Repo-->>GS: Current Game (status, FEN, history)
+    Note over GS: Rejects the move if the game is WAITING or FINISHED
     GS->>Engine: activePlayerColor(fen)
     Note over GS,Engine: Checks if active color matches WHITE
     GS->>Engine: applyMove(history, "e2e4")
     Note over GS,Engine: Replays history, rejects with GameOver if the game already ended
     Engine-->>GS: ChessMoveResult.Success(newHistory, newFen, newPgn)
-    GS->>Repo: save(gameEntity.withHistory(newHistory, newFen, newPgn))
-    Repo-->>GS: Saved Game
+    GS->>Repo: GameChange(Success, updated game)
+    Note over Repo: Saves with a version check. On a conflict it reloads and evaluates the move again
+    Repo-->>GS: MoveExecutionResult.Success
     GS-->>WSHandler: MoveExecutionResult.Success(savedGame)
     WSHandler-->>Session: WebSocket Broadcast: ServerMessage.Move(newFen, startFen, movesUci)
     WSHandler-->>OpponentSession: WebSocket Broadcast: ServerMessage.Move(newFen, startFen, movesUci)
@@ -832,7 +824,7 @@ class GameExceptionHandler {
 ### 8.4.2 WebSocket Layer (`SessionAction`)
 
 WebSocket errors are segregated into recoverable and unrecoverable failures:
-- **Recoverable (Turn or Move Violation, Game Already Over)**: Emits `SessionAction.Reply(ServerMessage.Error("It is not your turn"))` (or `"Illegal move: ..."`, `"Game is over: ..."`).
+- **Recoverable (Turn or Move Violation, Game Already Over)**: Emits `SessionAction.Reply(ServerMessage.Error("It is not your turn"))` (or `"Illegal move: ..."`, `"Waiting for an opponent to join"`, `"Game is over: ..."`).
 - **Unrecoverable (Auth Failure / Malformed JSON)**: Closes connection with standard WebSocket close codes (`1008 POLICY_VIOLATION` for auth, `1007 BAD_DATA` for malformed JSON).
 
 ---
@@ -887,12 +879,18 @@ ALTER TABLE games ALTER COLUMN start_fen SET NOT NULL;
 ALTER TABLE games ADD COLUMN IF NOT EXISTS move_history TEXT NOT NULL DEFAULT '';
 ```
 
+Status and result (`status`, `winner`, `end_reason`), `created_at`, `updated_at` and `version` are added the same way (ADR-009): add nullable, backfill, then set the default and `NOT NULL`. The full script is [`schema.sql`](../../server/src/main/resources/schema.sql).
+
+- **Status**: `WAITING` (created) → `ACTIVE` (both seats taken) → `FINISHED` (with `end_reason`, and `winner` unless it is a draw). A move that ends the game stores the move and the outcome in one write.
+- **Optimistic Locking**: `GameEntity.version` is a Spring Data `@Version`. All changes to a running game go through `GameStore.update`, which reloads and re-evaluates when another write came first. The seat assignment queries bypass this mechanism and increment `version` themselves.
+
 - **Schema Evolution**: `schema.sql` runs on every startup (`spring.sql.init.mode: always`), so schema changes are written as idempotent `ALTER TABLE ... IF NOT EXISTS` statements below the `CREATE TABLE`. `fen` is a cached copy of the position reached by replaying `start_fen` + `move_history`.
 
 - **Atomic Seat Assignment**: Concurrency-safe SQL queries ensure that two players attempting to join the same match simultaneously cannot double-claim a seat:
   ```sql
   UPDATE games
-  SET black_player_id = :playerId, black_player_token = :playerToken
+  SET black_player_id = :playerId, black_player_token = :playerToken,
+      status = 'ACTIVE', updated_at = :now, version = version + 1
   WHERE id = :gameId AND black_player_id IS NULL;
   ```
   If affected row count is not 1, a `GameFullException` is raised immediately.
@@ -1017,6 +1015,24 @@ This section records significant architectural decisions (ADRs) made in Cheesse,
   - *Positive*: Colors and timings are changed in one place, and screens contain less styling code.
   - *Negative*: The four Nunito weights add roughly 530 KB to every client bundle (most noticeable for the web build).
   - *Negative*: Custom components must be kept in step with Material 3 updates.
+
+---
+
+## ADR-009: Persist Game Status and Outcome with Optimistic Locking
+
+- **Status**: Accepted
+- **Date**: 2026-12-26
+- **Context**: Whether a game was over was recomputed by replaying its history. That cannot express results that are not on the board (resignation, timeout, abandonment), and without timestamps nothing could expire. `executeMove` also loaded, computed and saved the whole row without a lock, so two concurrent writes, or a join during a move, could overwrite each other.
+- **Options Considered**:
+  1. Pessimistic row locks (`SELECT ... FOR UPDATE`): simple semantics, but holds a transaction and a pooled connection while the engine replays the game.
+  2. Optimistic locking with a `version` column and a bounded retry: no locks are held, and conflicts are rare because players alternate.
+  3. An in-memory lock per game: fast, but does not protect against a second server instance (see R-01) or against queries outside the lock.
+- **Decision**: Use option 2. `games` gets `status`, `winner`, `end_reason`, `created_at`, `updated_at` and `version`. State changes are pure functions evaluated by `GameStore.update`, which reloads and re-evaluates up to five times when the version check fails.
+- **Consequences**:
+  - *Positive*: Joins, moves and later server-side endings cannot overwrite each other.
+  - *Positive*: Results that are not on the board can be stored, and old games can be found by age.
+  - *Negative*: Custom update queries must maintain `status`, `updated_at` and `version` themselves.
+  - *Negative*: Games that ended before the migration are stored as `ACTIVE` until someone tries to move or the cleanup job replays them.
 # 10. Quality Requirements
 
 This section details the quality tree and concrete quality scenarios evaluating how Cheesse satisfies its primary non-functional requirements.
