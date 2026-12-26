@@ -17,6 +17,10 @@ Real-time WebSocket communication relies on sealed class hierarchies annotated w
 sealed class ClientMessage {
     @Serializable
     data class Move(val moveUci: String) : ClientMessage()
+
+    // Since protocol version 2
+    @Serializable
+    data object Resign : ClientMessage()
 }
 
 @Serializable
@@ -26,6 +30,7 @@ sealed class ServerMessage {
         val fen: String,
         val startFen: String? = null, // optional for compatibility with older servers
         val movesUci: List<String> = emptyList(),
+        val clock: ClockState? = null,
     ) : ServerMessage()
 
     @Serializable
@@ -33,11 +38,37 @@ sealed class ServerMessage {
 
     @Serializable
     data object GameStart : ServerMessage()
+
+    // Since protocol version 2
+    @Serializable
+    data class Snapshot(
+        val startFen: String,
+        val movesUci: List<String>,
+        val outcome: GameOutcome? = null,
+        val opponentConnected: Boolean? = null,
+        val opponentForfeitInMs: Long? = null,
+        val timeControl: TimeControl? = null,
+        val clock: ClockState? = null,
+    ) : ServerMessage()
+
+    @Serializable
+    data class GameEnded(val outcome: GameOutcome) : ServerMessage()
+
+    @Serializable
+    data class PlayerPresence(val color: PlayerColor, val connected: Boolean, val forfeitInMs: Long? = null) : ServerMessage()
+
+    @Serializable
+    data object Unknown : ServerMessage() // never sent
 }
 ```
 
 - **Compile-Time Safety**: Sealed hierarchies ensure exhaustive handling on both client and server.
-- **Backwards Compatibility**: Unknown JSON properties are ignored via `ignoreUnknownKeys = true`.
+- **Backwards Compatibility** (ADR-010): Web clients can be older than the server.
+  - New optional fields can be added at any time: unknown JSON properties are ignored via `ignoreUnknownKeys = true`.
+  - New `ServerMessage` types need a protocol version. `GameConnection` drops messages that are newer than the version announced by the client, and an exhaustive `when` forces every new type to declare its version.
+  - Clients decode unknown types to `ServerMessage.Unknown` and ignore them.
+  - Clients send `ClientMessage` types other than `Move` only after a `Snapshot`, because older servers close the connection on unknown types.
+  - The type names are the fully qualified class names, so message classes must not be moved or renamed. `MessageFormatTest` checks the exact JSON.
 
 ---
 
@@ -51,8 +82,9 @@ graph LR
         UserInput["User Gesture"] --> ScreenModelScope["ScreenModel CoroutineScope"]
         ScreenModelScope --> ChannelOut["Channel<ClientMessage>"]
         ChannelOut --> KtorWS["Ktor WebSocket Client"]
-        KtorWS --> SharedFlowUpdates["MutableSharedFlow<ServerMessage>"]
-        SharedFlowUpdates --> StateFlowUI["StateFlow<GameState>"]
+        KtorWS --> Incoming["Channel<ServerMessage>"]
+        Incoming --> SessionState["StateFlow<GameSessionState>"]
+        SessionState --> StateFlowUI["StateFlow<GameState>"]
     end
 
     subgraph Server Concurrency
@@ -60,10 +92,17 @@ graph LR
         WebFluxFilter --> WSHandler["GameSessionWebSocketHandler (Mono / Flux)"]
         WSHandler --> MonoCoroutines["Kotlin Coroutines (mono { ... })"]
         MonoCoroutines --> R2DBC["Spring Data R2DBC (Non-blocking Driver)"]
+        MonoCoroutines --> Queue["Outbound queue per connection"]
+        Queue --> Netty
     end
 ```
 
 - **Project Reactor & Coroutines Bridge**: Server uses `kotlinx-coroutines-reactor` (`mono { ... }`) to seamlessly interoperate between Project Reactor reactive types (`Mono`, `Flux`) and idiomatic Kotlin suspending functions.
+- **One Writer per Connection**: Broadcasts, replies and timers only add to the queue of a `GameConnection`. A single coroutine drains it, so sends never overlap on a session.
+- **One Coroutine per Client Connection**: `ReconnectingGameConnection` connects, reads and waits between attempts in a single coroutine. Cancelling it closes the socket. Every `catch` around suspending calls rethrows `CancellationException`.
+- **Server Timers**: `GameTimers` runs delayed actions as coroutines in a scope that ends with the application. An action holds the lock of its game (`GameLocks`), and so does the code that cancels it, so a cancelled timer never fires. State changes still go through `GameStore`, which rejects them if the game has already ended.
+- **The Server Keeps the Time**: Only the server decides that a time is up. It measures with the injected `java.time.Clock`, so tests can calculate with fixed instants. A late move loses on time even if the timer has not fired yet.
+- **Durations, not Timestamps**: Messages carry remaining milliseconds, because the clocks of client and server may differ. Clients turn them into a deadline on a monotonic clock.
 - **Client Reactive Flows**: State is propagated reactively to the UI using `StateFlow` (for current state snapshot) and `SharedFlow` (for event streams).
 
 ---
@@ -119,11 +158,17 @@ class GameExceptionHandler {
 }
 ```
 
-### 8.4.2 WebSocket Layer (`SessionAction`)
+### 8.4.2 WebSocket Layer (`GameSessionCoordinator`)
 
 WebSocket errors are segregated into recoverable and unrecoverable failures:
-- **Recoverable (Turn or Move Violation, Game Already Over)**: Emits `SessionAction.Reply(ServerMessage.Error("It is not your turn"))` (or `"Illegal move: ..."`, `"Game is over: ..."`).
+- **Recoverable (Turn or Move Violation, Game Already Over)**: Replies to the sender with `ServerMessage.Error("It is not your turn")` (or `"Illegal move: ..."`, `"Waiting for an opponent to join"`, `"Game is over: ..."`).
 - **Unrecoverable (Auth Failure / Malformed JSON)**: Closes connection with standard WebSocket close codes (`1008 POLICY_VIOLATION` for auth, `1007 BAD_DATA` for malformed JSON).
+
+### 8.4.3 Client Side of a Connection
+
+- `ServerMessage.Error` rolls the board back to the last history confirmed by the server.
+- A lost connection is not an error for the user: the client shows "Reconnecting…" and retries until it succeeds or the player leaves (scenario 6.4). `1008` is final, because the same token would be rejected again.
+- The client pings the server every 20 seconds, so a dead connection is noticed even when nobody moves. Browsers offer no way to send pings, so the web client relies on the browser reporting the loss.
 
 ---
 
@@ -137,6 +182,7 @@ The client UI is powered by Voyager `ScreenModel`:
    - `OfflineGameSession.isTurnAllowed(color)` always returns `true`.
    - `MultiplayerGameSession.isTurnAllowed(color)` validates that `color == playerColor`.
    This ensures that UI logic never has to check concrete session types.
+4. **Open Screens Live in Memory**: `openScreensSaver` replaces Voyager's default saver, which would serialize the screens when Android puts the app in the background. That crashed the app, because a running game cannot be serialized. Games survive the background and a rotation. If Android ends the process, the app starts with the menu and the game cannot be resumed.
 
 ---
 
@@ -177,12 +223,21 @@ ALTER TABLE games ALTER COLUMN start_fen SET NOT NULL;
 ALTER TABLE games ADD COLUMN IF NOT EXISTS move_history TEXT NOT NULL DEFAULT '';
 ```
 
+Status and result (`status`, `winner`, `end_reason`), `created_at`, `updated_at` and `version` are added the same way (ADR-009): add nullable, backfill, then set the default and `NOT NULL`. The full script is [`schema.sql`](../../server/src/main/resources/schema.sql).
+
+- **Status**: `WAITING` (created) → `ACTIVE` (both seats taken) → `FINISHED` (with `end_reason`, and `winner` unless it is a draw). A move that ends the game stores the move and the outcome in one write.
+- **Clocks**: `time_initial_ms`, `time_increment_ms`, `white_remaining_ms`, `black_remaining_ms` and `turn_started_at` are `NULL` in unlimited games. The remaining times are those at the start of the current turn. The time used since then is calculated from `turn_started_at` and never written while a player is thinking.
+- **Optimistic Locking**: `GameEntity.version` is a Spring Data `@Version`. All changes to a running game go through `GameStore.update`, which reloads and re-evaluates when another write came first. The seat assignment queries bypass this mechanism and increment `version` themselves.
+
 - **Schema Evolution**: `schema.sql` runs on every startup (`spring.sql.init.mode: always`), so schema changes are written as idempotent `ALTER TABLE ... IF NOT EXISTS` statements below the `CREATE TABLE`. `fen` is a cached copy of the position reached by replaying `start_fen` + `move_history`.
+
+- **Cleanup**: `GameCleanupJob` (`@Scheduled`, as a suspending function) deletes `WAITING` games by `created_at` and `ACTIVE` games by `updated_at`. `FINISHED` games are kept permanently. It skips games with a connected player, and the `DELETE` repeats status and age, so a join or move in the meantime wins. An `ACTIVE` game that is already over on the board or on time is stored as `FINISHED` instead.
 
 - **Atomic Seat Assignment**: Concurrency-safe SQL queries ensure that two players attempting to join the same match simultaneously cannot double-claim a seat:
   ```sql
   UPDATE games
-  SET black_player_id = :playerId, black_player_token = :playerToken
+  SET black_player_id = :playerId, black_player_token = :playerToken,
+      status = 'ACTIVE', updated_at = :now, version = version + 1
   WHERE id = :gameId AND black_player_id IS NULL;
   ```
   If affected row count is not 1, a `GameFullException` is raised immediately.

@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import xyz.daaren.cheesse.api.GameColorPreference
+import xyz.daaren.cheesse.api.TimeControl
 import xyz.daaren.cheesse.ui.components.ButtonOptions
 import xyz.daaren.cheesse.ui.components.CheesseButton
 import xyz.daaren.cheesse.ui.components.CheesseDialog
@@ -23,6 +24,20 @@ private val colorChoices =
         GameColorPreference.BLACK to "Black",
     )
 
+private val timeChoices =
+    listOf(
+        null to "Unlimited",
+        minutes(3, incrementSeconds = 2) to "3+2",
+        minutes(5) to "5+0",
+        minutes(10) to "10+0",
+        minutes(15, incrementSeconds = 10) to "15+10",
+    )
+
+private fun minutes(
+    initial: Long,
+    incrementSeconds: Long = 0,
+) = TimeControl(initialMs = initial * 60_000, incrementMs = incrementSeconds * 1_000)
+
 @Composable
 internal fun HomeDialogs(
     dialog: HomeDialog,
@@ -33,11 +48,15 @@ internal fun HomeDialogs(
     val close = { onDialogChange(HomeDialog.None) }
     when (dialog) {
         HomeDialog.Create ->
-            CreateGameDialog(close) { preference ->
+            CreateGameDialog(close) { preference, timeControl ->
                 close()
-                screenModel.createGame(preference)
+                screenModel.createGame(preference, timeControl)
             }
-        HomeDialog.Join -> JoinGameDialog(uiState, screenModel, close)
+        HomeDialog.Join ->
+            JoinGameDialog(uiState, screenModel) {
+                if (uiState.isLoading) screenModel.cancelWaiting()
+                close()
+            }
         HomeDialog.None -> Unit
     }
 }
@@ -45,19 +64,22 @@ internal fun HomeDialogs(
 @Composable
 private fun CreateGameDialog(
     onDismissRequest: () -> Unit,
-    onCreate: (GameColorPreference) -> Unit,
+    onCreate: (GameColorPreference, TimeControl?) -> Unit,
 ) {
     CheesseDialog(title = "New online game", onDismissRequest = onDismissRequest) {
         var preference by remember { mutableStateOf(GameColorPreference.RANDOM) }
-        Text(
-            "Play as",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        SegmentedChoice(colorChoices, preference) { preference = it }
-        CheesseButton("Create game", { onCreate(preference) }, Modifier.fillMaxWidth())
+        var timeControl by remember { mutableStateOf<TimeControl?>(null) }
+        ChoiceLabel("Play as")
+        SegmentedChoice(colorChoices, preference, { preference = it })
+        ChoiceLabel("Time per player")
+        SegmentedChoice(timeChoices, timeControl, { timeControl = it }, maxPerRow = 3)
+        CheesseButton("Create game", { onCreate(preference, timeControl) }, Modifier.fillMaxWidth())
     }
 }
+
+@Composable
+private fun ChoiceLabel(text: String) =
+    Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
 private fun JoinGameDialog(

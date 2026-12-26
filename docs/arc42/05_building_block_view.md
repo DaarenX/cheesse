@@ -70,15 +70,17 @@ The `:shared` module provides the shared contracts, engine abstraction, and doma
 - **`xyz.daaren.cheesse.domain.chess.ChessEngineAdapter`**: Multiplatform interface and implementation (`DefaultChessEngineAdapter`) encapsulating `chess-core` operations (`applyMove`, `activePlayerColor`, `getBoardState`). `applyMove` and `getBoardState` take a `ChessGameHistory` (start FEN + UCI moves) and replay it, so draw rules that depend on earlier positions (threefold repetition) are evaluated. Moves after the game has ended are rejected with `ChessMoveResult.GameOver`. `getBoardState` also reports captured pieces, the last move and, when the side to move is in check, its king's square (used for board highlights). These come directly from `chess-core`, so promotions and custom start positions are handled there.
 - **`xyz.daaren.cheesse.domain.chess.ChessModels`**: Clean domain types (`ChessPiece`, `ChessPieceType`, `ChessSquare`, `ChessMove`, `ChessGameResult`, `ChessBoardState`, `ChessMoveResult`) isolating presentation layers from third-party engine classes.
 - **`xyz.daaren.cheesse.api.GameRequests`**:
-  - `CreateGameRequest`: Encapsulates host color preference (`WHITE`, `BLACK`, `RANDOM`).
+  - `CreateGameRequest`: Encapsulates host color preference (`WHITE`, `BLACK`, `RANDOM`) and the optional `timeControl`.
   - `JoinGameRequest`: Contains the target `token` string for joining a lobby.
 - **`xyz.daaren.cheesse.api.GameResponses`**:
-  - `GameResponse`: Returns game state (`id`, `fen`, `pgn`, player IDs).
-  - `CreateGameResponse`: Returns credentials for lobby creator (`gameId`, `joinToken`, `playerId`, `playerToken`, `color`).
-  - `JoinGameResponse`: Returns credentials for joining player (`gameId`, `playerId`, `playerToken`, `color`).
+  - `GameResponse`: Returns game state (`id`, `fen`, `pgn`, player IDs, and the optional `status` and `outcome`).
+  - `CreateGameResponse`: Returns credentials for lobby creator (`gameId`, `joinToken`, `playerId`, `playerToken`, `color`, `timeControl`).
+  - `JoinGameResponse`: Returns credentials for joining player (`gameId`, `playerId`, `playerToken`, `color`, `timeControl`).
+- **`xyz.daaren.cheesse.api.GameOutcome`**: `GameStatus` (`WAITING`, `ACTIVE`, `FINISHED`), `GameEndReason` and `GameOutcome(winner, reason)`, where no winner means a draw. `ChessGameResult.toOutcome()` maps results on the board to it; resignation, timeout and abandonment only exist as outcomes.
+- **`xyz.daaren.cheesse.api.TimeControl`**: `TimeControl(initialMs, incrementMs)`, where a missing time control means unlimited time, and `ClockState(whiteMs, blackMs, running)`.
 - **`xyz.daaren.cheesse.api.GameMoveMessage`**:
-  - `ClientMessage`: Sealed class for inbound frames (`Move(moveUci: String)`).
-  - `ServerMessage`: Sealed class for outbound frames (`Move(fen: String, startFen: String?, movesUci: List<String>)`, `Error(message: String)`, `GameStart`).
+  - `ClientMessage`: Sealed class for inbound frames (`Move(moveUci: String)`, and since protocol version 2 `Resign`).
+  - `ServerMessage`: Sealed class for outbound frames (`Move(fen: String, startFen: String?, movesUci: List<String>)`, `Error(message: String)`, `GameStart`, and since protocol version 2 `Snapshot(startFen, movesUci, outcome, …)`, `GameEnded(outcome)` and `PlayerPresence(color, connected, forfeitInMs)`). `Unknown` stands in for types of newer servers.
 
 ### 5.2.2 Whitebox `:server`
 
@@ -90,12 +92,18 @@ graph TD
         GC["GameController (REST)"]
         GEH["GameExceptionHandler (@RestControllerAdvice)"]
         WS["GameSessionWebSocketHandler (WebSocket)"]
+        COORD["GameSessionCoordinator"]
+        REG["GameConnectionRegistry"]
     end
 
     subgraph Domain Layer
         GS["GameService"]
+        GPS["GamePlayService"]
+        RULES["GameRules"]
+        TIME["GameTimekeeper"]
+        STORE["GameStore (optimistic locking)"]
         CEC["ChessEngineConfiguration (@Bean ChessEngineAdapter)"]
-        GModels["Game, PlayerSeat, AuthenticatedParticipant, MoveExecutionResult"]
+        GModels["Game, PlayerSeat, AuthenticatedParticipant, PlayerActionResult"]
         GExceptions["GameNotFoundException, GameFullException"]
     end
 
@@ -107,18 +115,31 @@ graph TD
 
     GC --> GS
     GEH -.->|Intercepts exceptions from| GC
-    WS --> GS
-    GS --> CEC
+    WS --> COORD
+    COORD --> REG
+    COORD --> GS
+    COORD --> GPS
+    GPS --> RULES
+    RULES --> TIME
+    RULES --> CEC
+    TIME --> CEC
+    GPS --> STORE
+    GS --> STORE
     GS --> GR
+    STORE --> GR
     GR --> GE
     GPM -.->|Converts| GE
 ```
 
 - **`GameController`**: Spring WebFlux REST controller exposing `/games` endpoints. Methods are concise single expressions delegating directly to `GameService`.
 - **`GameExceptionHandler`**: `@RestControllerAdvice` converting domain exceptions into standardized HTTP responses (404 Not Found, 409 Conflict, 400 Bad Request).
-- **`GameSessionWebSocketHandler`**: WebSocket gateway managing concurrent socket sessions in `sessionsByGameId`. Delegates authentication and move execution to `GameService`.
-- **`GameService`**: Core domain service. Handles transactional lobby creation, atomic player seat assignments, token authentication, and move coordination.
-- **`ChessEngineConfiguration`**: Spring `@Configuration` defining a `@Bean` supplying the shared `DefaultChessEngineAdapter` to `GameService`.
+- **`GameSessionWebSocketHandler`**, **`GameSessionCoordinator`**, **`GameConnectionRegistry`**: The WebSocket gateway, see 5.3.2. Authentication is delegated to `GameService` and move execution to `GamePlayService`.
+- **`GameService`**: Creates, joins and looks up games: transactional lobby creation, atomic player seat assignments and token authentication.
+- **`GamePlayService`**: Everything that can happen in a running game: moves, resignation, abandonment, starting the clock and timeouts. Combines `GameRules` and `GameStore`.
+- **`GameRules`**: Decides what an action does to a game, without saving anything. Rejects everything in `WAITING` and `FINISHED` games.
+- **`GameTimekeeper`** and **`GameClock`**: `GameClock` is the pure calculation of both clocks. `GameTimekeeper` applies it to games with the injected `java.time.Clock` and decides how a timeout ends.
+- **`GameStore`**: Loads games and saves changes with optimistic locking and bounded retries.
+- **`ChessEngineConfiguration`**: Spring `@Configuration` defining a `@Bean` supplying the shared `DefaultChessEngineAdapter` to `GameRules` and `GameTimekeeper`.
 - **`GameRepository`**: R2DBC repository executing reactive queries (`findByJoinToken`, atomic SQL queries `assignWhitePlayer` and `assignBlackPlayer`).
 
 ### 5.2.3 Whitebox `:composeApp`
@@ -142,6 +163,7 @@ graph TD
     subgraph Data & Networking
         CSS["ChessServerService / ChessServerServiceImpl"]
         GSession["GameSession (Offline / Multiplayer)"]
+        RGC["ReconnectingGameConnection"]
         HCM["HttpClientManager (createHttpClient)"]
     end
 
@@ -152,12 +174,14 @@ graph TD
     HSM --> GSession
     GSM --> GSession
     SVM --> CSS
+    GSession --> RGC
+    CSS --> RGC
     CSS --> HCM
 ```
 
 - **Screens**:
   - `HomeScreen` (`ui/menu/`): Hero with logo, action card (local game, create online game, join with token, settings), the create/join dialogs (`HomeDialogs.kt`), the waiting lobby (`LobbyCard.kt`), and errors as a snackbar.
-  - `GameScreen` (`ui/game/`): Lays out the board between two `PlayerBar`s (portrait) or beside them (landscape, `GameLayout.kt`), and shows the promotion and game-over dialogs (`GameDialogs.kt`).
+  - `GameScreen` (`ui/game/`): Lays out the board between two `PlayerBar`s (portrait) or beside them (landscape, `GameLayout.kt`). The bars show the captured pieces, a disconnected opponent and, in timed games, the clock (`Countdown.kt`). It also shows the dialogs of a game (`GamePrompts.kt`, `GameDialogs.kt`). Leaving a running online game asks for confirmation first (`GameExit`), also for the Android back gesture, which `App` passes to screens that implement `BackInterceptor`.
   - `SettingsScreen`: Allows users to configure and persist the backend server URL.
 - **Board** (`ui/game/board/`):
   - `Chessboard`: Orchestrates selection, drops and promotion; holds only UI state.
@@ -169,61 +193,58 @@ graph TD
   - `ui/theme/`: `CheesseTheme`, light/dark color schemes, Nunito typography, shapes, `BoardColors` (`LocalBoardColors`) and `Motion` specs.
   - `ui/components/`: `CheesseButton`, `CheesseCard`, `CheesseDialog`, `CheesseTopBar`, `SegmentedChoice`, `PulsingDot`, `CheeseHolesBackground`.
 - **ScreenModels**:
-  - `HomeScreenModel`: Manages lobby state, token inputs, waiting room status, and navigation events.
+  - `HomeScreenModel`: Manages lobby state, token inputs, waiting room status, and navigation events. It owns an online session until the game starts and closes it when the player cancels; afterwards `GameScreenModel` owns it and closes it when the screen is left.
   - `GameScreenModel`: Manages the interactive chessboard state, move legality calculation, turn enforcement, and piece capture diffing.
 - **Data & Services**:
   - `ChessServerService`: High-level networking facade for REST calls and WebSocket connection establishment.
-  - `GameSession`: Polymorphic abstraction (`isTurnAllowed`, `sendMove`, `updates`) with implementations `OfflineGameSession` (local game) and `MultiplayerGameSession` (online game).
+  - `GameSession`: Polymorphic abstraction (`isTurnAllowed`, `sendMove`, and `state` as a `StateFlow` of history, outcome and connection) with implementations `OfflineGameSession` (local game) and `MultiplayerGameSession` (online game). The latter folds every `ServerMessage` into its state, so screens that start observing late miss nothing. It shows a move before the server confirms it and takes it back when the server answers with `Error`.
+  - `ClockReading`: The clocks as the server last reported them. Counts down locally on a monotonic clock until the next report, and never ends a game itself.
+  - `GameSessionConnection`: The connection of an online game: `messages`, `send`, `close` and `state` (`Connecting`, `Connected`, `Reconnecting`, `Closed(reason)`). `ReconnectingGameConnection` implements it on top of a `GameSocketConnector` (one connection attempt, implemented with Ktor by `KtorGameSocketConnector`) and `ReconnectBackoff` (the waiting times), so the retry behaviour is tested without a network.
   - `KodeinProvider`: Application dependency injection module binding singletons, providers, and factory view models.
 
 ---
 
 ## 5.3 Level 3: Detailed Whitebox of Critical Components
 
-### 5.3.1 `GameService` & `ChessEngineAdapter`
+### 5.3.1 `GamePlayService`, `GameRules` & `GameStore`
 
-`GameService` isolates game state changes from presentation logic:
+A move is a pure function from the current `Game` to a `GameChange` (a result for the player, plus the new state if there is one). `GameStore` handles loading, saving and concurrency:
 
 ```kotlin
-// Execution pipeline for a player's move
-suspend fun executeMove(
-    gameId: Long,
-    playerId: Long,
-    playerColor: PlayerColor,
-    moveUci: String,
-): MoveExecutionResult {
-    val currentGameEntity = gameRepository.findById(gameId) ?: return MoveExecutionResult.GameNotFound
-    val currentGame = currentGameEntity.toDomainModel()
-
-    // 1. Verify turn order
-    if (chessEngineAdapter.activePlayerColor(currentGame.fen) != playerColor) {
-        return MoveExecutionResult.NotYourTurn
-    }
-
-    // 2. Authoritative engine move validation
-    // (the adapter replays the full move history, so draws by repetition are detected)
-    return when (val moveResult = chessEngineAdapter.applyMove(currentGame.history, moveUci)) {
-        is ChessMoveResult.IllegalMove -> MoveExecutionResult.IllegalMove(moveUci)
-        is ChessMoveResult.GameOver -> MoveExecutionResult.GameOver(moveResult.gameResult)
-        is ChessMoveResult.Success -> {
-            // 3. Commit new FEN/PGN and move history to database
-            val savedGame =
-                gameRepository
-                    .save(currentGameEntity.withHistory(moveResult.history, moveResult.fen, moveResult.pgn))
-                    .toDomainModel()
-            MoveExecutionResult.Success(savedGame)
-        }
-    }
-}
+suspend fun executeMove(player: AuthenticatedParticipant, moveUci: String): PlayerActionResult =
+    gameStore.update(player.gameId) { game -> rules.move(game, player.color, moveUci) }
+        ?: PlayerActionResult.GameNotFound
 ```
 
-### 5.3.2 `GameSessionWebSocketHandler` Connection Registry
+`GameRules.move` checks in this order:
 
-The WebSocket handler tracks active sessions per game using thread-safe data structures:
-- `sessionsByGameId = ConcurrentHashMap<Long, MutableSet<WebSocketSession>>()`
-- Upon session open: session is authenticated and added to `sessionsByGameId[gameId]`. If 2 sessions are active, `ServerMessage.GameStart` is broadcast.
-- Upon message arrival: `processMove` calls `gameService.executeMove` and resolves the appropriate `SessionAction`:
-  - `SessionAction.Broadcast`: Send new board FEN and the full move history to all active sessions in the match.
-  - `SessionAction.Reply`: Send error notice back to the acting session only.
-  - `SessionAction.Close`: Terminate connection on unrecoverable violation (e.g. malformed JSON or invalid token).
-- Upon session close: The session is removed from `sessionsByGameId[gameId]`. If the set becomes empty, the game entry is evicted from memory.
+1. The game is `WAITING` → `WaitingForOpponent`; it already has an outcome → `GameOver`.
+2. The time of the player to move is up → `GameEnded` with `TIMEOUT`, even if the timer has not fired yet.
+3. It is the other player's turn → `NotYourTurn`.
+4. The engine replays the full history and validates the move → `IllegalMove`, or `Success` with the new FEN, PGN and history. If the move ends the game, `FINISHED` and the outcome are part of the same write.
+
+Resignation and abandonment work the same way: the change finishes the game if it is `ACTIVE`, and does nothing otherwise.
+
+`GameStore.update` saves with optimistic locking (`games.version`). If another write got in between, it reloads the game and evaluates the change again, at most five times (ADR-009).
+
+### 5.3.2 WebSocket Connections (`websocket/game/`)
+
+| Class | Responsibility |
+|---|---|
+| `GameSessionWebSocketHandler` | Lifetime of one socket: a reader for incoming text frames and a single writer that drains the outbound queue and then closes the socket. |
+| `GameSessionAuthenticator` | Turns the handshake (game id, `playerToken`, `protocolVersion`) into a `GameConnection`, or rejects it with a close status. |
+| `GameConnection` | Participant, protocol version and outbound queue. Any thread may call `send` and `close`. Messages that the client's version does not know are dropped here. |
+| `GameConnectionRegistry` | The connections of every game, in memory (see R-01). Knows which colors are connected and broadcasts to a game. |
+| `GameSessionCoordinator` | Reacts to connects, messages and disconnects, and decides who is told what. |
+| `PlayerPresenceMonitor` | Announces when a player disappears or returns, and lets players who stay away lose by abandonment. |
+| `GameClockMonitor` | Starts the clock when both players are connected for the first time, and ends the game when a clock reaches zero. |
+| `GameMessageFactory` | Builds `Move` and `Snapshot` from a game. |
+| `GameEndAnnouncer` | Broadcasts `GameEnded` and stops all timers of the game. |
+| `GameTimers` | Runs delayed actions under the lock of their game, in memory. |
+| `ConnectionHeartbeat` | Pings the client and closes the connection when it shows no sign of life. |
+| `GameCleanupJob` | Regularly deletes abandoned lobbies and games that nobody is connected to. |
+| `GameLocks` | Handles the events of one game one after the other, so messages arrive in the order in which the changes were saved. |
+
+- On connect, the player receives a `Snapshot`. If both colors are connected, `GameStart` is broadcast. Two connections of the same player do not start a game.
+- A successful move is broadcast as `Move`, followed by `GameEnded` if it finished the game. A rejected move is answered with `Error` to the sender only.
+- Malformed JSON and unknown message types close the connection.

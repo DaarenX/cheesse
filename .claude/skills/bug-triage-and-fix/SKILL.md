@@ -7,9 +7,9 @@ description: Reproduce a Cheesse bug with a failing test (server integration tes
 
 ## 1. Reproduce with a failing test
 
-**Server (REST / WebSocket / persistence)** — add a test to `server/src/test/kotlin/xyz/daaren/cheesse/GameAuthIntegrationTest.kt` (or a sibling class). It is a `@SpringBootTest` with Testcontainers Postgres, so Docker must be running.
-- HTTP: the `webTestClient()` helper in that class.
-- WebSocket: the private helpers `openWebSocket(...)` and `exchangeWebSocketMessage(...)` in that class.
+**Server (REST / WebSocket / persistence)** — add a test in `server/src/test/kotlin/xyz/daaren/cheesse/` that extends `ServerIntegrationTest` (`@SpringBootTest` with Testcontainers Postgres, so Docker must be running).
+- HTTP: `api` (`GameApi`), e.g. `api.startGame()`.
+- WebSocket: `connect(gameId, playerToken)` returns a `TestSocket` that collects every message.
 
 ```bash
 ./gradlew :server:test --tests "xyz.daaren.cheesse.GameAuthIntegrationTest.<test name>"
@@ -22,14 +22,14 @@ description: Reproduce a Cheesse bug with a failing test (server integration tes
 
 **Client state** — `composeApp/src/commonTest/` (`GameSessionTest`, `GameScreenModelTest`), run with `./gradlew :composeApp:jvmTest`.
 
-**Manual**: `docker compose up -d && ./gradlew :server:bootRun`, then hit `http://localhost:8080` or `ws://localhost:8080/ws/game-session/{id}?playerToken={token}`.
+**Manual**: `docker compose up -d && ./gradlew :server:bootRun`, then hit `http://localhost:8080` or `ws://localhost:8080/ws/game-session/{id}?playerToken={token}&protocolVersion=2`.
 
 ## 2. Find the cause
 
 Call paths:
 - REST: `GameController` → `GameService` → `GameRepository` (errors mapped by `GameExceptionHandler`).
-- WebSocket: `GameSessionWebSocketHandler` authenticates the `playerToken` query param via `GameService.authenticateParticipant`, then passes moves to `GameService.executeMove`, which checks turn and legality via `ChessEngineAdapter` and persists. Results become `SessionAction.Broadcast` / `Reply` / `Close`.
-- Live sessions are tracked in memory per game (`sessionsByGameId`), so they are lost on restart and not shared across instances.
+- WebSocket: `GameSessionWebSocketHandler` authenticates via `GameSessionAuthenticator`, then passes messages to `GameSessionCoordinator`, which calls `GamePlayService.executeMove`, which checks status, turn and legality via `ChessEngineAdapter` and persists through `GameStore.update`. The coordinator turns results into broadcasts, replies or a close.
+- Live connections are tracked in memory per game (`GameConnectionRegistry`), so they are lost on restart and not shared across instances.
 
 Moves are UCI strings (`e2e4`); board state is FEN.
 

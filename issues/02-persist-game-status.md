@@ -10,13 +10,13 @@ Two related defects in `GameService.executeMove`:
 - It never checks that an opponent has joined, so a host playing white can move in an empty lobby.
 
 ## Requirements
-- [ ] In `shared` (`api/`), add `@Serializable enum GameEndReason { CHECKMATE, STALEMATE, THREEFOLD_REPETITION, FIFTY_MOVE_RULE, INSUFFICIENT_MATERIAL, RESIGNATION, TIMEOUT, ABANDONMENT }` and `@Serializable data class GameOutcome(val winner: PlayerColor?, val reason: GameEndReason)`. `winner == null` means a draw.
-- [ ] In `shared`, map a finished `ChessGameResult` to a `GameOutcome`.
-- [ ] Add columns to `games`: `status` (`WAITING`, `ACTIVE`, `FINISHED`), `winner`, `end_reason`, `created_at`, `updated_at`, `version`.
-- [ ] Transitions: create → `WAITING`; successful join → `ACTIVE`; a move that ends the game → `FINISHED` plus outcome, in the same write as the move.
-- [ ] `executeMove` rejects moves in `WAITING` (reply with an `Error`) and in `FINISHED` (existing `GameOver` behaviour).
-- [ ] Concurrent writes cannot be lost. Use optimistic locking with `@Version` and retry a bounded number of times by reloading and re-evaluating.
-- [ ] `GameResponse` gains optional `status` and `outcome`.
+- [x] In `shared` (`api/`), add `@Serializable enum GameEndReason { CHECKMATE, STALEMATE, THREEFOLD_REPETITION, FIFTY_MOVE_RULE, INSUFFICIENT_MATERIAL, RESIGNATION, TIMEOUT, ABANDONMENT }` and `@Serializable data class GameOutcome(val winner: PlayerColor?, val reason: GameEndReason)`. `winner == null` means a draw.
+- [x] In `shared`, map a finished `ChessGameResult` to a `GameOutcome`.
+- [x] Add columns to `games`: `status` (`WAITING`, `ACTIVE`, `FINISHED`), `winner`, `end_reason`, `created_at`, `updated_at`, `version`.
+- [x] Transitions: create → `WAITING`; successful join → `ACTIVE`; a move that ends the game → `FINISHED` plus outcome, in the same write as the move.
+- [x] `executeMove` rejects moves in `WAITING` (reply with an `Error`) and in `FINISHED` (existing `GameOver` behaviour).
+- [x] Concurrent writes cannot be lost. Use optimistic locking with `@Version` and retry a bounded number of times by reloading and re-evaluating.
+- [x] `GameResponse` gains optional `status` and `outcome`.
 
 ## Implementation notes
 - `schema.sql` runs on every start, so every statement must be idempotent. Follow the existing `start_fen` pattern: add nullable, backfill where `NULL`, then set default and `NOT NULL`.

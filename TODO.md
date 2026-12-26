@@ -14,16 +14,16 @@ Each line links to an issue in [`issues/`](issues/) with context, requirements a
 ## Online play
 Work through these in order.
 
-- [ ] [01: Cover existing server behaviour with tests](issues/01-server-test-coverage.md)
-- [ ] [02: Persist game status and result](issues/02-persist-game-status.md)
-- [ ] [03: Make the WebSocket protocol extensible and send a snapshot on connect](issues/03-extensible-websocket-protocol.md) (needs 02)
-- [ ] [04: Close the WebSocket when leaving a lobby or game](issues/04-close-websocket-on-cancel.md)
-- [ ] [05: Reconnect the client automatically](issues/05-client-reconnection.md) (needs 03, 04)
-- [ ] [06: Handle disconnected players: notice, then forfeit](issues/06-disconnect-handling.md) (needs 02, 03, 05)
-- [ ] [07: Resign an online game](issues/07-resigning.md) (needs 02, 03)
-- [ ] [08: Time controls: server clock](issues/08-time-control-server.md) (needs 02, 03)
-- [ ] [09: Time controls: selection and clock display](issues/09-time-control-client.md) (needs 08)
-- [ ] [10: Delete abandoned lobbies and games](issues/10-game-cleanup.md) (needs 02)
+- [x] [01: Cover existing server behaviour with tests](issues/01-server-test-coverage.md)
+- [x] [02: Persist game status and result](issues/02-persist-game-status.md)
+- [x] [03: Make the WebSocket protocol extensible and send a snapshot on connect](issues/03-extensible-websocket-protocol.md) (needs 02)
+- [x] [04: Close the WebSocket when leaving a lobby or game](issues/04-close-websocket-on-cancel.md)
+- [x] [05: Reconnect the client automatically](issues/05-client-reconnection.md) (needs 03, 04)
+- [x] [06: Handle disconnected players: notice, then forfeit](issues/06-disconnect-handling.md) (needs 02, 03, 05)
+- [x] [07: Resign an online game](issues/07-resigning.md) (needs 02, 03)
+- [x] [08: Time controls: server clock](issues/08-time-control-server.md) (needs 02, 03)
+- [x] [09: Time controls: selection and clock display](issues/09-time-control-client.md) (needs 08)
+- [x] [10: Delete abandoned lobbies and games](issues/10-game-cleanup.md) (needs 02)
 
 ## Board and history
 - [ ] [11: Fix pieces getting stuck after a trackpad drag](issues/11-stuck-piece-after-drag.md) (needs a Mac to verify)

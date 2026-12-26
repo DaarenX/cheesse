@@ -18,6 +18,7 @@ ic_person.xml               person
 ic_online.xml               public
 ic_join.xml                 login
 ic_settings.xml             settings
+ic_flag.xml                 flag
 
 Changes: the fill color of these files was set to #000000 so the app can tint
 them, and the ic_* files were renamed.

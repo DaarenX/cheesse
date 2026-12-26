@@ -9,6 +9,8 @@ data class GameResponse(
     val pgn: String,
     val whitePlayerId: Long?,
     val blackPlayerId: Long?,
+    val status: GameStatus? = null,
+    val outcome: GameOutcome? = null,
 )
 
 @Serializable
@@ -18,6 +20,7 @@ data class CreateGameResponse(
     val playerId: Long,
     val playerToken: String,
     val color: PlayerColor,
+    val timeControl: TimeControl? = null,
 )
 
 @Serializable
@@ -26,10 +29,14 @@ data class JoinGameResponse(
     val playerId: Long,
     val playerToken: String,
     val color: PlayerColor,
+    val timeControl: TimeControl? = null,
 )
 
 @Serializable
 enum class PlayerColor {
     WHITE,
     BLACK,
+    ;
+
+    fun opposite(): PlayerColor = if (this == WHITE) BLACK else WHITE
 }

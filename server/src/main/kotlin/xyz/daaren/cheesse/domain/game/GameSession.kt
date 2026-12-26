@@ -1,7 +1,8 @@
 package xyz.daaren.cheesse.domain.game
 
+import xyz.daaren.cheesse.api.GameOutcome
 import xyz.daaren.cheesse.api.PlayerColor
-import xyz.daaren.cheesse.domain.chess.ChessGameResult
+import xyz.daaren.cheesse.api.TimeControl
 import java.util.UUID
 
 data class CreatedGame(
@@ -10,6 +11,7 @@ data class CreatedGame(
     val playerId: Long,
     val playerToken: UUID,
     val color: PlayerColor,
+    val timeControl: TimeControl?,
 )
 
 data class JoinedGame(
@@ -17,6 +19,7 @@ data class JoinedGame(
     val playerId: Long,
     val playerToken: UUID,
     val color: PlayerColor,
+    val timeControl: TimeControl?,
 )
 
 data class AuthenticatedParticipant(
@@ -25,20 +28,30 @@ data class AuthenticatedParticipant(
     val color: PlayerColor,
 )
 
-sealed interface MoveExecutionResult {
+/** What happened to the game when a player moved or resigned. */
+sealed interface PlayerActionResult {
+    /** The move was played. It may have ended the game. */
     data class Success(
         val game: Game,
-    ) : MoveExecutionResult
+    ) : PlayerActionResult
 
-    data object NotYourTurn : MoveExecutionResult
+    /** The action ended the game without a move. */
+    data class GameEnded(
+        val outcome: GameOutcome,
+    ) : PlayerActionResult
+
+    data object WaitingForOpponent : PlayerActionResult
+
+    data object NotYourTurn : PlayerActionResult
 
     data class IllegalMove(
         val moveUci: String,
-    ) : MoveExecutionResult
+    ) : PlayerActionResult
 
+    /** The game had already ended, so nothing changed. */
     data class GameOver(
-        val gameResult: ChessGameResult,
-    ) : MoveExecutionResult
+        val outcome: GameOutcome,
+    ) : PlayerActionResult
 
-    data object GameNotFound : MoveExecutionResult
+    data object GameNotFound : PlayerActionResult
 }

@@ -34,10 +34,11 @@ sequenceDiagram
     Backend-->>Service: 201 Created (CreateGameResponse)
     Service-->>Model: CreateGameResponse
     Model->>Service: connectToGameSession(gameId, playerToken)
-    Service->>WSHandler: WebSocket Connect /ws/game-session/{id}?playerToken={token}
+    Service->>WSHandler: WebSocket Connect /ws/game-session/{id}?playerToken={token}&protocolVersion=2
     WSHandler->>GS: authenticateParticipant(gameId, playerToken)
     GS-->>WSHandler: AuthenticatedParticipant
-    WSHandler->>WSHandler: Register session in sessionsByGameId[gameId]
+    WSHandler->>WSHandler: Register connection
+    WSHandler-->>Service: ServerMessage.Snapshot (no moves yet)
     Model->>UI: Update HomeUiState(waitingLobby = WaitingLobby(joinToken))
     UI-->>Host: Displays "Share this join token: <UUID>"
 ```
@@ -74,10 +75,10 @@ sequenceDiagram
     Backend-->>GuestService: 200 OK (JoinGameResponse)
     GuestService-->>GuestModel: JoinGameResponse
     GuestModel->>GuestService: connectToGameSession(gameId, playerToken)
-    GuestService->>WSHandler: WebSocket Connect /ws/game-session/{id}?playerToken={token}
-    WSHandler->>WSHandler: Register Guest session in sessionsByGameId[gameId]
-    WSHandler->>WSHandler: notifyGameStartIfReady(gameId)
-    Note over WSHandler: activeSessions == 2 & both players assigned
+    GuestService->>WSHandler: WebSocket Connect /ws/game-session/{id}?playerToken={token}&protocolVersion=2
+    WSHandler->>WSHandler: Register Guest connection
+    WSHandler-->>GuestService: ServerMessage.Snapshot
+    Note over WSHandler: Both colors are connected
     WSHandler-->>HostService: WebSocket Broadcast: ServerMessage.GameStart
     WSHandler-->>GuestService: WebSocket Broadcast: ServerMessage.GameStart
     HostService-->>GuestModel: gameStartEvents.emit(MultiplayerGameSession)
@@ -99,36 +100,174 @@ sequenceDiagram
     participant Model as GameScreenModel
     participant Session as MultiplayerGameSession
     participant WSHandler as GameSessionWebSocketHandler
-    participant GS as GameService
+    participant GS as GamePlayService
     participant Engine as ChessEngineAdapter
-    participant Repo as GameRepository
+    participant Repo as GameStore
     participant OpponentSession as Opponent MultiplayerGameSession
 
     Player->>UI: Drags White Pawn e2 -> e4
     UI->>Model: makeMove("e2e4")
     Model->>Session: sendMove("e2e4")
     Session->>WSHandler: ClientMessage.Move("e2e4")
-    WSHandler->>GS: executeMove(gameId, playerId, WHITE, "e2e4")
-    GS->>Repo: findById(gameId)
-    Repo-->>GS: Current GameEntity (FEN, start FEN, move history)
+    WSHandler->>GS: executeMove(participant, "e2e4")
+    GS->>Repo: update(gameId)
+    Repo-->>GS: Current Game (status, FEN, history)
+    Note over GS: Rejects the move if the game is WAITING or FINISHED
     GS->>Engine: activePlayerColor(fen)
     Note over GS,Engine: Checks if active color matches WHITE
     GS->>Engine: applyMove(history, "e2e4")
     Note over GS,Engine: Replays history, rejects with GameOver if the game already ended
     Engine-->>GS: ChessMoveResult.Success(newHistory, newFen, newPgn)
-    GS->>Repo: save(gameEntity.withHistory(newHistory, newFen, newPgn))
-    Repo-->>GS: Saved Game
-    GS-->>WSHandler: MoveExecutionResult.Success(savedGame)
+    GS->>Repo: GameChange(Success, updated game)
+    Note over Repo: Saves with a version check. On a conflict it reloads and evaluates the move again
+    Repo-->>GS: PlayerActionResult.Success
+    GS-->>WSHandler: PlayerActionResult.Success(savedGame)
     WSHandler-->>Session: WebSocket Broadcast: ServerMessage.Move(newFen, startFen, movesUci)
     WSHandler-->>OpponentSession: WebSocket Broadcast: ServerMessage.Move(newFen, startFen, movesUci)
-    Session->>Model: updates Flow emits ChessGameHistory
-    OpponentSession->>Model: updates Flow emits ChessGameHistory
+    Session->>Model: state emits the confirmed history
+    OpponentSession->>Model: state emits the confirmed history
+    Note over WSHandler: If the move finished the game, ServerMessage.GameEnded(outcome) follows
     Model->>UI: Renders updated piece positions, highlights, and flips turn
 ```
 
 ---
 
-## 6.4 Scenario 4: Local Pass-and-Play Gameplay
+## 6.4 Scenario 4: Connection Loss & Automatic Reconnect
+
+The connection drops while a game is running, for example because the server restarts or the network changes.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Player
+    participant UI as GameScreen / LobbyCard
+    participant Session as MultiplayerGameSession
+    participant Conn as ReconnectingGameConnection
+    participant WSHandler as GameSessionWebSocketHandler
+
+    Conn--xWSHandler: Socket closes unexpectedly
+    Conn->>Session: state = Reconnecting
+    Session->>UI: "Reconnecting…", the board accepts no moves
+    loop 1 s, 2 s, 4 s, 8 s, then every 10 s, each up to 25 % shorter
+        Conn->>WSHandler: Connect with the same playerToken
+    end
+    WSHandler-->>Conn: ServerMessage.Snapshot
+    Conn->>Session: state = Connected, Snapshot
+    Session->>UI: The snapshot replaces the local history
+    Note over Conn,WSHandler: If the server closes with 1008, the state becomes Closed(REJECTED).<br/>There is no further attempt and the player is led back to the menu
+```
+
+- If the **first** attempt fails, creating or joining the game fails with an error instead of retrying.
+- Moves made without a connection are not queued. An optimistic move that never reached the server disappears with the `Snapshot`.
+- `close()` (leaving the lobby or the game) ends the retries.
+
+---
+
+## 6.5 Scenario 5: Opponent Disconnects
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Gone as Black (client)
+    participant WS as WebSocket handler
+    participant Presence as PlayerPresenceMonitor
+    participant Timers as GameTimers
+    participant GPS as GamePlayService
+    participant White as White (client)
+
+    Gone--xWS: Last connection closes, or is silent for 45 s
+    WS->>Presence: playerDisconnected(game, BLACK)
+    Presence->>Timers: start(BLACK_FORFEIT, 60 s)
+    Presence-->>White: PlayerPresence(BLACK, connected = false, forfeitInMs)
+    Note over White: "Disconnected · 1:00" counts down
+    alt Black returns in time
+        Gone->>WS: Connect
+        WS->>Presence: playerConnects(game, BLACK)
+        Presence->>Timers: cancel(BLACK_FORFEIT)
+        Presence-->>White: PlayerPresence(BLACK, connected = true)
+    else The grace period ends
+        Timers->>Presence: forfeit(BLACK)
+        Presence->>GPS: abandon(gameId, BLACK)
+        GPS-->>Presence: White wins by ABANDONMENT
+        Presence-->>White: GameEnded(outcome)
+    end
+```
+
+- If the opponent is also gone when the grace period ends, nobody wins and the game stays `ACTIVE`.
+- A player with several open tabs is only disconnected when the last one closes.
+- If the game ends in another way, its timers are cancelled. A server restart forgets them.
+
+---
+
+## 6.6 Scenario 6: Resignation
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Player as White Player
+    participant UI as GameScreen UI
+    participant Session as MultiplayerGameSession
+    participant Coord as GameSessionCoordinator
+    participant GPS as GamePlayService
+    participant Opponent as Opponent MultiplayerGameSession
+
+    Player->>UI: Flag button, back arrow or Android back gesture
+    UI-->>Player: "Resign this game?"
+    Player->>UI: Resign
+    UI->>Session: resign()
+    Session->>Coord: ClientMessage.Resign
+    Coord->>GPS: resign(participant)
+    GPS-->>Coord: GameEnded(Black wins by RESIGNATION)
+    Coord-->>Session: ServerMessage.GameEnded(outcome)
+    Coord-->>Opponent: ServerMessage.GameEnded(outcome)
+```
+
+- The client does not end the game itself. It waits for `GameEnded`.
+- Without a connection, or on a server without protocol version 2, the dialog offers to leave the game instead.
+- In a `WAITING` or `FINISHED` game the sender receives an `Error` and nothing changes.
+
+---
+
+## 6.7 Scenario 7: Clock of a Timed Game
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant White as White (client)
+    participant Coord as GameSessionCoordinator
+    participant Clocks as GameClockMonitor
+    participant Timers as GameTimers
+    participant GPS as GamePlayService
+    participant Black as Black (client)
+
+    Black->>Coord: Connects, both players are there for the first time
+    Coord->>Clocks: start(game)
+    Clocks->>GPS: startClock(gameId) saves turn_started_at
+    Clocks->>Timers: start(CLOCK, White's remaining time)
+    Coord-->>White: Snapshot(clock.running = WHITE), GameStart
+    Coord-->>Black: Snapshot(clock.running = WHITE), GameStart
+    White->>Coord: ClientMessage.Move
+    Coord->>GPS: executeMove deducts the used time and adds the increment
+    Coord->>Clocks: watch(game)
+    Clocks->>Timers: start(CLOCK, Black's remaining time)
+    Coord-->>White: Move(clock.running = BLACK)
+    Coord-->>Black: Move(clock.running = BLACK)
+    Note over Black: Does not move in time
+    Timers->>Clocks: check(game)
+    Clocks->>GPS: settle(gameId)
+    GPS-->>Clocks: White wins on TIMEOUT
+    Clocks-->>White: GameEnded(outcome)
+    Clocks-->>Black: GameEnded(outcome)
+```
+
+- If the player with time left only has a king, the timeout is a draw.
+- Clocks keep running while a player is disconnected.
+- Between two messages the clients count down themselves. At 0:00 they wait for `GameEnded`.
+- Timers are lost when the server restarts. The next connect checks the saved clock and either ends the game or starts the timer again.
+
+---
+
+## 6.8 Scenario 8: Local Pass-and-Play Gameplay
 
 For local offline gameplay, no network activity occurs:
 
@@ -139,4 +278,4 @@ For local offline gameplay, no network activity occurs:
    - `GameScreenModel.makeMove(moveUci)` invokes `OfflineGameSession.sendMove(moveUci)`.
    - `OfflineGameSession.isTurnAllowed(color)` returns `true` regardless of turn color.
    - `chessEngineAdapter.applyMove(currentHistory, moveUci)` evaluates legality locally.
-   - On success, `_updates.emit(result.history)` triggers recomposition on `GameScreen`.
+   - On success, the new `GameSessionState` triggers recomposition on `GameScreen`.

@@ -5,6 +5,8 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class CreateGameRequest(
     val color: GameColorPreference,
+    /** Unlimited time if null. */
+    val timeControl: TimeControl? = null,
 )
 
 @Serializable

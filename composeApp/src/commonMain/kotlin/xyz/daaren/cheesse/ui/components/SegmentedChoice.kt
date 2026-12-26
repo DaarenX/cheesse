@@ -3,7 +3,9 @@ package xyz.daaren.cheesse.ui.components
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,25 +23,33 @@ import androidx.compose.ui.unit.dp
 import xyz.daaren.cheesse.ui.theme.Motion
 import xyz.daaren.cheesse.ui.theme.PillShape
 
-/** Pill-shaped single choice control; the selected segment fills with the primary color. */
+/** Pill-shaped single choice control; the selected segment fills with the primary color. Wraps after [maxPerRow] options. */
 @Composable
 fun <T> SegmentedChoice(
     options: List<Pair<T, String>>,
     selected: T,
     onSelect: (T) -> Unit,
+    maxPerRow: Int = options.size,
 ) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.chunked(maxPerRow).forEach { row ->
+            SegmentRow {
+                row.forEach { (value, label) -> Segment(label, value == selected) { onSelect(value) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SegmentRow(segments: @Composable RowScope.() -> Unit) =
     Row(
         Modifier
             .fillMaxWidth()
             .clip(PillShape)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
             .padding(4.dp),
-    ) {
-        options.forEach { (value, label) ->
-            Segment(label, value == selected) { onSelect(value) }
-        }
-    }
-}
+        content = segments,
+    )
 
 @Composable
 private fun RowScope.Segment(

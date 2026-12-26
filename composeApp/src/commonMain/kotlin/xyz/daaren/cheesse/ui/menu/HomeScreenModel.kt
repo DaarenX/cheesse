@@ -1,7 +1,6 @@
 package xyz.daaren.cheesse.ui.menu
 
 import cafe.adriel.voyager.core.model.screenModelScope
-import io.ktor.client.plugins.ResponseException
 import io.ktor.util.logging.KtorSimpleLogger
 import io.ktor.util.logging.error
 import kotlinx.coroutines.CancellationException
@@ -10,13 +9,12 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import xyz.daaren.cheesse.api.GameColorPreference
-import xyz.daaren.cheesse.api.ServerMessage
+import xyz.daaren.cheesse.api.TimeControl
 import xyz.daaren.cheesse.data.ChessServerService
+import xyz.daaren.cheesse.data.ConnectionState
 import xyz.daaren.cheesse.data.GameSession
 import xyz.daaren.cheesse.data.MultiplayerGameSession
 import xyz.daaren.cheesse.data.OfflineGameSession
@@ -24,13 +22,14 @@ import xyz.daaren.cheesse.data.OfflineGameSession
 class HomeScreenModel(
     private val chessServerService: ChessServerService,
 ) : HomeScreenModelApi {
+    private val pendingGame = PendingOnlineGame(chessServerService)
     private val internalUiState = MutableStateFlow(HomeScreenModelApi.HomeUiState())
     override val uiState = internalUiState.asStateFlow()
 
     private val internalGameStartEvents = MutableSharedFlow<GameSession>(extraBufferCapacity = 1)
     override val gameStartEvents = internalGameStartEvents.asSharedFlow()
 
-    private var waitForOpponentJob: Job? = null
+    private var onlineGameJob: Job? = null
 
     override fun createLocalGame() {
         screenModelScope.launch {
@@ -38,75 +37,24 @@ class HomeScreenModel(
         }
     }
 
-    override fun createGame(color: GameColorPreference) {
-        screenModelScope.launch {
-            internalUiState.update { it.copy(isLoading = true, errorMessage = null) }
-            runCatching {
-                val createResponse = chessServerService.createGame(color)
-                val connection = chessServerService.connectToGameSession(createResponse.gameId, createResponse.playerToken)
-                internalUiState.update {
-                    it.copy(
-                        isLoading = false,
-                        waitingLobby =
-                            HomeScreenModelApi.WaitingLobby(
-                                gameId = createResponse.gameId,
-                                playerToken = createResponse.playerToken,
-                                joinToken = createResponse.joinToken,
-                            ),
-                        errorMessage = null,
-                    )
-                }
-                MultiplayerGameSession(
-                    id = createResponse.gameId,
-                    playerToken = createResponse.playerToken,
-                    playerColor = createResponse.color,
-                    gameSessionConnection = connection,
-                )
-            }.onSuccess { session ->
-                startWaitingForOpponent(session)
-            }.onFailure { exception ->
-                logger.error("Could not create game", exception)
-                internalUiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = exception.asReadableMessage("Could not create game"),
-                    )
-                }
-            }
-        }
+    override fun createGame(
+        color: GameColorPreference,
+        timeControl: TimeControl?,
+    ) = startOnlineGame("Could not create game") {
+        val response = chessServerService.createGame(color, timeControl)
+        val lobby = HomeScreenModelApi.WaitingLobby(response.gameId, response.playerToken, response.joinToken)
+        OnlineSeat(response.gameId, response.playerToken, response.color, lobby)
     }
 
     override fun joinGame(token: String) {
         val sanitizedToken = token.trim()
         if (sanitizedToken.isBlank()) {
-            internalUiState.update {
-                it.copy(errorMessage = "Please enter a join token")
-            }
+            internalUiState.update { it.copy(errorMessage = "Please enter a join token") }
             return
         }
-
-        screenModelScope.launch {
-            internalUiState.update { it.copy(isLoading = true, errorMessage = null) }
-            runCatching {
-                val joinResponse = chessServerService.joinGame(sanitizedToken)
-                val connection = chessServerService.connectToGameSession(joinResponse.gameId, joinResponse.playerToken)
-                MultiplayerGameSession(
-                    id = joinResponse.gameId,
-                    playerToken = joinResponse.playerToken,
-                    playerColor = joinResponse.color,
-                    gameSessionConnection = connection,
-                )
-            }.onSuccess { session ->
-                startWaitingForOpponent(session)
-            }.onFailure { exception ->
-                logger.error("Could not join game", exception)
-                internalUiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = exception.asReadableMessage("Could not join game"),
-                    )
-                }
-            }
+        startOnlineGame("Could not join game") {
+            val response = chessServerService.joinGame(sanitizedToken)
+            OnlineSeat(response.gameId, response.playerToken, response.color)
         }
     }
 
@@ -115,49 +63,63 @@ class HomeScreenModel(
     }
 
     override fun cancelWaiting() {
-        waitForOpponentJob?.cancel()
+        stopWaiting()
         internalUiState.update { it.copy(waitingLobby = null, isLoading = false) }
     }
 
     override fun onDispose() {
-        waitForOpponentJob?.cancel()
+        stopWaiting()
         super.onDispose()
     }
 
-    private fun startWaitingForOpponent(session: MultiplayerGameSession) {
-        waitForOpponentJob =
+    private fun stopWaiting() {
+        onlineGameJob?.cancel()
+        pendingGame.close()
+    }
+
+    private fun startOnlineGame(
+        errorMessage: String,
+        requestSeat: suspend () -> OnlineSeat,
+    ) {
+        stopWaiting()
+        onlineGameJob =
             screenModelScope.launch {
+                internalUiState.update { it.copy(isLoading = true, errorMessage = null) }
                 try {
-                    session.gameSessionConnection.updates
-                        .filterIsInstance<ServerMessage.GameStart>()
-                        .first()
+                    val seat = requestSeat()
+                    waitForOpponent(pendingGame.connect(seat), seat.lobby)
                 } catch (exception: CancellationException) {
                     throw exception
                 } catch (exception: Exception) {
-                    onWaitingForOpponentFailed(exception)
-                    return@launch
+                    logger.error(errorMessage, exception)
+                    showError(exception.asReadableMessage(errorMessage))
                 }
-                internalUiState.update { it.copy(isLoading = false, errorMessage = null, waitingLobby = null) }
-                internalGameStartEvents.emit(session)
             }
     }
 
-    private fun onWaitingForOpponentFailed(exception: Exception) {
-        logger.error("Lost connection while waiting for opponent", exception)
-        internalUiState.update {
-            it.copy(
-                isLoading = false,
-                waitingLobby = null,
-                errorMessage = exception.asReadableMessage("Lost connection while waiting for opponent"),
-            )
+    private suspend fun waitForOpponent(
+        session: MultiplayerGameSession,
+        lobby: HomeScreenModelApi.WaitingLobby?,
+    ) {
+        if (lobby != null) {
+            internalUiState.update { it.copy(isLoading = false, waitingLobby = lobby) }
         }
+        val started =
+            pendingGame.awaitStart(session) { connection ->
+                val isReconnecting = connection == ConnectionState.Reconnecting
+                internalUiState.update { it.copy(waitingLobby = it.waitingLobby?.copy(isReconnecting = isReconnecting)) }
+            }
+        if (started == null) {
+            stopWaiting()
+            showError("Lost connection while waiting for opponent")
+            return
+        }
+        internalUiState.update { it.copy(isLoading = false, errorMessage = null, waitingLobby = null) }
+        internalGameStartEvents.emit(started)
     }
+
+    private fun showError(message: String) =
+        internalUiState.update { it.copy(isLoading = false, waitingLobby = null, errorMessage = message) }
 }
 
 private val logger = KtorSimpleLogger("xyz.daaren.cheesse.ui.menu.HomeScreenModel")
-
-private fun Throwable.asReadableMessage(defaultMessage: String): String =
-    when (this) {
-        is ResponseException -> "$defaultMessage (${response.status.value})"
-        else -> message ?: defaultMessage
-    }

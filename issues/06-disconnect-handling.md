@@ -9,17 +9,17 @@ The server only logs a disconnect. The opponent is not told and waits forever.
 
 ## Requirements
 Server:
-- [ ] Add version 2 message `PlayerPresence(color, connected, forfeitInMs: Long? = null)`, broadcast when a player's **last** connection in an `ACTIVE` game closes and when they return
-- [ ] The grace period is configurable as `cheesse.game.disconnect-grace`, default 60 s
-- [ ] When it expires, the game becomes `FINISHED` with `ABANDONMENT`, the connected opponent wins, and `GameEnded` is broadcast
-- [ ] If the opponent is also disconnected at that moment, nobody wins and the game stays `ACTIVE`. Issue 10 cleans it up.
-- [ ] Reconnecting cancels the timer. A timer must do nothing if the game has already ended.
-- [ ] Detect dead connections: ping every 20 s and close a session that has sent nothing, including pongs, for 45 s
-- [ ] `Snapshot` includes the opponent's current presence as optional fields
+- [x] Add version 2 message `PlayerPresence(color, connected, forfeitInMs: Long? = null)`, broadcast when a player's **last** connection in an `ACTIVE` game closes and when they return
+- [x] The grace period is configurable as `cheesse.game.disconnect-grace`, default 60 s
+- [x] When it expires, the game becomes `FINISHED` with `ABANDONMENT`, the connected opponent wins, and `GameEnded` is broadcast
+- [x] If the opponent is also disconnected at that moment, nobody wins and the game stays `ACTIVE`. Issue 10 cleans it up.
+- [x] Reconnecting cancels the timer. A timer must do nothing if the game has already ended.
+- [x] Detect dead connections: ping every 20 s and close a session that has sent nothing, including pongs, for 45 s
+- [x] `Snapshot` includes the opponent's current presence as optional fields
 
 Client:
-- [ ] The opponent's `PlayerBar` shows "Disconnected" with a countdown, and returns to normal on reconnect
-- [ ] The game-over dialog says "by abandonment"
+- [x] The opponent's `PlayerBar` shows "Disconnected" with a countdown, and returns to normal on reconnect
+- [x] The game-over dialog says "by abandonment"
 
 ## Implementation notes
 - Timers live in memory and are lost on a server restart. That is acceptable, see issue 10.

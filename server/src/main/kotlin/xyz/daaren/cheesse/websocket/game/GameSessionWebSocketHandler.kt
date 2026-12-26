@@ -1,259 +1,128 @@
 package xyz.daaren.cheesse.websocket.game
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.reactive.asFlow
+import kotlinx.coroutines.reactor.asFlux
+import kotlinx.coroutines.reactor.awaitSingleOrNull
 import kotlinx.coroutines.reactor.mono
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import org.springframework.web.reactive.socket.CloseStatus
 import org.springframework.web.reactive.socket.WebSocketHandler
+import org.springframework.web.reactive.socket.WebSocketMessage
 import org.springframework.web.reactive.socket.WebSocketSession
-import org.springframework.web.util.UriComponentsBuilder
-import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
-import xyz.daaren.cheesse.api.ClientMessage
+import reactor.netty.channel.AbortedException
 import xyz.daaren.cheesse.api.ServerMessage
-import xyz.daaren.cheesse.domain.game.AuthenticatedParticipant
-import xyz.daaren.cheesse.domain.game.Game
-import xyz.daaren.cheesse.domain.game.GameService
-import xyz.daaren.cheesse.domain.game.MoveExecutionResult
-import java.util.concurrent.ConcurrentHashMap
 
+/** Moves messages between a WebSocket and the [GameSessionCoordinator], and owns the lifetime of the socket. */
 @Component
 class GameSessionWebSocketHandler(
-    private val gameService: GameService,
+    private val authenticator: GameSessionAuthenticator,
+    private val coordinator: GameSessionCoordinator,
+    private val heartbeat: ConnectionHeartbeat,
+    private val codec: GameMessageCodec,
 ) : WebSocketHandler {
     private val logger = LoggerFactory.getLogger(GameSessionWebSocketHandler::class.java)
-    private val sessionsByGameId = ConcurrentHashMap<Long, MutableSet<WebSocketSession>>()
-    private val json =
-        Json {
-            encodeDefaults = true
-            ignoreUnknownKeys = true
-        }
 
-    override fun handle(session: WebSocketSession): Mono<Void> =
-        mono {
-            authenticateSession(session)
-        }.flatMap { participant ->
-            val gameId = participant.gameId
-            val sessionsForGame = sessionsByGameId.computeIfAbsent(gameId) { ConcurrentHashMap.newKeySet() }
-            sessionsForGame.add(session)
-            logger.info(
-                "WebSocket connected gameId={} playerId={} color={} sessionId={} activeSessions={}",
-                participant.gameId,
-                participant.playerId,
-                participant.color,
-                session.id,
-                sessionsForGame.count { it.isOpen },
-            )
+    override fun handle(session: WebSocketSession): Mono<Void> = mono { serve(session) }.then()
 
-            notifyGameStartIfReady(gameId)
-                .then(
-                    session
-                        .receive()
-                        .concatMap { message ->
-                            logger.info(
-                                "WebSocket message received gameId={} playerId={} sessionId={} payload={}",
-                                participant.gameId,
-                                participant.playerId,
-                                session.id,
-                                message.payloadAsText,
-                            )
-                            processMove(message.payloadAsText, participant)
-                        }.concatMap { action ->
-                            when (action) {
-                                is SessionAction.Broadcast -> broadcastToGame(gameId, action.payload)
-
-                                is SessionAction.Reply -> {
-                                    logger.info(
-                                        "WebSocket reply gameId={} playerId={} sessionId={} payload={}",
-                                        participant.gameId,
-                                        participant.playerId,
-                                        session.id,
-                                        action.payload,
-                                    )
-                                    session.send(Mono.just(session.textMessage(action.payload))).then()
-                                }
-
-                                is SessionAction.Close -> {
-                                    logger.info(
-                                        "WebSocket closing gameId={} playerId={} sessionId={} status={} payload={}",
-                                        participant.gameId,
-                                        participant.playerId,
-                                        session.id,
-                                        action.status.code,
-                                        action.payload,
-                                    )
-                                    session
-                                        .send(Mono.just(session.textMessage(action.payload)))
-                                        .then(session.close(action.status))
-                                }
-                            }
-                        }.onErrorResume { exception ->
-                            logger.error("Unhandled websocket error in game {}", gameId, exception)
-                            session.close(CloseStatus.SERVER_ERROR)
-                        }.doFinally {
-                            logger.info(
-                                "WebSocket disconnected gameId={} playerId={} sessionId={} signal={}",
-                                participant.gameId,
-                                participant.playerId,
-                                session.id,
-                                it,
-                            )
-                            sessionsByGameId[gameId]?.remove(session)
-                            if (sessionsByGameId[gameId]?.isEmpty() == true) {
-                                sessionsByGameId.remove(gameId)
-                            }
-                        }.then(),
-                )
-        }.onErrorResume(SessionAuthenticationException::class.java) { exception ->
-            logger.warn("Rejected websocket session: {}", exception.message)
-            session.close(exception.status)
-        }.onErrorResume(NumberFormatException::class.java) { exception ->
-            logger.warn("Failed to extract game id from websocket path {}", session.handshakeInfo.uri.path, exception)
-            session.close(CloseStatus.BAD_DATA)
-        }
-
-    private fun processMove(
-        json: String,
-        participant: AuthenticatedParticipant,
-    ): Mono<SessionAction> {
-        val clientMessage =
+    private suspend fun serve(session: WebSocketSession) {
+        val connection =
             try {
-                this.json.decodeFromString<ClientMessage>(json)
-            } catch (exception: SerializationException) {
-                logger.warn("Invalid websocket payload for game {}: {}", participant.gameId, json, exception)
-                return Mono.just(
-                    SessionAction.Close(
-                        status = CloseStatus.BAD_DATA,
-                        payload =
-                            errorPayload(
-                                "Invalid move payload. Expected JSON object: ${
-                                    this.json.encodeToString<ClientMessage>(ClientMessage.Move("e2e4"))
-                                }",
-                            ),
-                    ),
-                )
+                authenticator.authenticate(session)
+            } catch (exception: SessionRejectedException) {
+                logger.warn("Rejected websocket session: {}", exception.message)
+                session.close(exception.status).awaitSingleOrNull()
+                return
             }
-        val moveMessage =
-            when (clientMessage) {
-                is ClientMessage.Move -> clientMessage
-            }
-
-        return mono {
-            when (
-                val result =
-                    gameService.executeMove(
-                        gameId = participant.gameId,
-                        playerId = participant.playerId,
-                        playerColor = participant.color,
-                        moveUci = moveMessage.moveUci,
-                    )
-            ) {
-                is MoveExecutionResult.Success -> {
-                    SessionAction.Broadcast(serverMessagePayload(result.game.toMoveMessage()))
-                }
-
-                is MoveExecutionResult.GameOver -> {
-                    SessionAction.Reply(errorPayload("Game is over: ${result.gameResult}"))
-                }
-
-                is MoveExecutionResult.NotYourTurn -> {
-                    SessionAction.Reply(errorPayload("It is not your turn"))
-                }
-
-                is MoveExecutionResult.IllegalMove -> {
-                    SessionAction.Reply(errorPayload("Illegal move: ${result.moveUci}"))
-                }
-
-                is MoveExecutionResult.GameNotFound -> {
-                    SessionAction.Close(
-                        status = CloseStatus.POLICY_VIOLATION,
-                        payload = errorPayload("Game ${participant.gameId} does not exist"),
-                    )
-                }
-            }
+        coroutineScope {
+            val reader = launch { read(session, connection) }
+            val watcher = launch { heartbeat.watch(connection) }
+            write(session, connection)
+            watcher.cancel()
+            reader.cancel()
         }
     }
 
-    private fun notifyGameStartIfReady(gameId: Long): Mono<Void> =
-        mono {
-            val isReady = gameService.isGameReady(gameId)
-            val activeSessions = sessionsByGameId[gameId]?.count { it.isOpen } ?: 0
-            isReady && activeSessions >= 2
-        }.flatMap { shouldBroadcast ->
-            if (shouldBroadcast) {
-                val payload = serverMessagePayload(ServerMessage.GameStart)
-                logger.info("WebSocket game start gameId={} payload={}", gameId, payload)
-                broadcastToGame(gameId, payload)
-            } else {
-                Mono.empty()
-            }
+    private suspend fun read(
+        session: WebSocketSession,
+        connection: GameConnection,
+    ) {
+        logger.info("WebSocket connected {}", connection.logLabel)
+        try {
+            coordinator.connected(connection)
+            session.incomingText(connection).collect { connection.receive(it) }
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: Exception) {
+            connection.fail(exception)
+        } finally {
+            withContext(NonCancellable) { connection.leave() }
+            connection.close(CloseStatus.NORMAL)
+            logger.info("WebSocket disconnected {} status={}", connection.logLabel, connection.closeStatus.code)
+        }
+    }
+
+    private suspend fun GameConnection.leave() =
+        try {
+            coordinator.disconnected(this)
+        } catch (exception: Exception) {
+            logger.error("Could not handle the disconnect {}", logLabel, exception)
         }
 
-    private fun broadcastToGame(
-        gameId: Long,
-        payload: String,
-    ): Mono<Void> =
-        Flux
-            .fromIterable(sessionsByGameId[gameId] ?: emptySet())
-            .filter { webSocketSession -> webSocketSession.isOpen }
-            .concatMap { webSocketSession ->
-                logger.info(
-                    "WebSocket broadcast gameId={} sessionId={} payload={}",
-                    gameId,
-                    webSocketSession.id,
-                    payload,
-                )
-                webSocketSession.send(Mono.just(webSocketSession.textMessage(payload)))
-            }.then()
-
-    private suspend fun authenticateSession(session: WebSocketSession): AuthenticatedParticipant {
-        val gameId = extractGameId(session)
-        val playerToken =
-            UriComponentsBuilder
-                .fromUri(session.handshakeInfo.uri)
-                .build()
-                .queryParams
-                .getFirst("playerToken")
-                ?.takeIf { it.isNotBlank() }
-                ?: throw SessionAuthenticationException(CloseStatus.POLICY_VIOLATION, "Missing playerToken query parameter")
-
-        return gameService.authenticateParticipant(gameId, playerToken)
-            ?: throw SessionAuthenticationException(CloseStatus.POLICY_VIOLATION, "Invalid player token for game $gameId")
+    /** A client that vanishes without a close frame is part of normal operation, everything else is a bug. */
+    private fun GameConnection.fail(exception: Exception) {
+        if (AbortedException.isConnectionReset(exception)) {
+            logger.info("WebSocket lost {}", logLabel)
+        } else {
+            logger.error("WebSocket failed {}", logLabel, exception)
+        }
+        close(CloseStatus.SERVER_ERROR)
     }
 
-    private fun extractGameId(session: WebSocketSession): Long =
-        session.handshakeInfo.uri.path
-            .split("/")
-            .last()
-            .toLong()
+    /** The payload is read before the message leaves the publisher, because Netty releases its buffer afterwards. */
+    private fun WebSocketSession.incomingText(connection: GameConnection) =
+        receive()
+            .doOnNext { connection.noteActivity() }
+            .filter { it.type == WebSocketMessage.Type.TEXT }
+            .map { it.payloadAsText }
+            .asFlow()
 
-    private fun Game.toMoveMessage(): ServerMessage.Move =
-        ServerMessage.Move(fen = fen, startFen = history.startFen, movesUci = history.movesUci)
-
-    private fun errorPayload(message: String): String = serverMessagePayload(ServerMessage.Error(message))
-
-    private fun serverMessagePayload(message: ServerMessage): String = json.encodeToString<ServerMessage>(message)
-
-    private class SessionAuthenticationException(
-        val status: CloseStatus,
-        message: String,
-    ) : RuntimeException(message)
-
-    private sealed interface SessionAction {
-        data class Broadcast(
-            val payload: String,
-        ) : SessionAction
-
-        data class Reply(
-            val payload: String,
-        ) : SessionAction
-
-        data class Close(
-            val status: CloseStatus,
-            val payload: String,
-        ) : SessionAction
+    private suspend fun GameConnection.receive(payload: String) {
+        logger.info("WebSocket received {} payload={}", logLabel, payload)
+        val message = codec.decode(payload)
+        if (message == null) {
+            send(ServerMessage.Error("Invalid move payload. Expected JSON object: ${codec.moveExample}"))
+            close(CloseStatus.BAD_DATA)
+        } else {
+            coordinator.received(this, message)
+        }
     }
+
+    private suspend fun write(
+        session: WebSocketSession,
+        connection: GameConnection,
+    ) {
+        val frames =
+            connection.outbound.map { frame ->
+                when (frame) {
+                    is OutboundFrame.Message -> session.textMessage(connection.encode(frame.message))
+                    OutboundFrame.Ping -> session.pingMessage { it.wrap(ByteArray(0)) }
+                }
+            }
+        session.send(frames.asFlux()).awaitSingleOrNull()
+        session.close(connection.closeStatus).awaitSingleOrNull()
+    }
+
+    private fun GameConnection.encode(message: ServerMessage): String =
+        codec.encode(message).also { logger.info("WebSocket sending {} payload={}", logLabel, it) }
+
+    private val GameConnection.logLabel: String
+        get() = "gameId=$gameId playerId=${participant.playerId} color=${participant.color} sessionId=$sessionId"
 }

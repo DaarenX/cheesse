@@ -4,15 +4,15 @@
 
 ## Requirements
 Server and protocol:
-- [ ] Add `ClientMessage.Resign` (a `data object`)
-- [ ] The game becomes `FINISHED` with `RESIGNATION`, the opponent wins, and `GameEnded` is broadcast to both players
-- [ ] Resigning is allowed on either player's turn
-- [ ] Resigning a `WAITING` or `FINISHED` game returns an `Error` to the sender and changes nothing
+- [x] Add `ClientMessage.Resign` (a `data object`)
+- [x] The game becomes `FINISHED` with `RESIGNATION`, the opponent wins, and `GameEnded` is broadcast to both players
+- [x] Resigning is allowed on either player's turn
+- [x] Resigning a `WAITING` or `FINISHED` game returns an `Error` to the sender and changes nothing
 
 Client:
-- [ ] Online games show a resign action in the top bar with a confirmation dialog ("Resign this game?"). It is only enabled while the game runs and the client is connected to a version 2 server.
-- [ ] Pressing back during a running online game opens the same dialog instead of leaving silently. Check the Android system back gesture too.
-- [ ] After a resignation, both players see the game-over dialog with "by resignation" and cannot move
+- [x] Online games show a resign action in the top bar with a confirmation dialog ("Resign this game?"). It is only enabled while the game runs and the client is connected to a version 2 server.
+- [x] Pressing back during a running online game opens the same dialog instead of leaving silently. Check the Android system back gesture too.
+- [x] After a resignation, both players see the game-over dialog with "by resignation" and cannot move
 
 ## Out of scope
 Draw offers, and resigning in local games.

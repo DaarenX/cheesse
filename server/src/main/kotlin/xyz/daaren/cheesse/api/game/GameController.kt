@@ -29,7 +29,7 @@ class GameController(
     @ResponseStatus(HttpStatus.CREATED)
     suspend fun createGame(
         @RequestBody request: CreateGameRequest,
-    ): CreateGameResponse = gameService.createGame(request.color).toResponse()
+    ): CreateGameResponse = gameService.createGame(request.color, request.timeControl).toResponse()
 
     @PostMapping("/join")
     suspend fun joinGame(

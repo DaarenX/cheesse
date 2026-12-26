@@ -119,3 +119,38 @@ This section records significant architectural decisions (ADRs) made in Cheesse,
   - *Positive*: Colors and timings are changed in one place, and screens contain less styling code.
   - *Negative*: The four Nunito weights add roughly 530 KB to every client bundle (most noticeable for the web build).
   - *Negative*: Custom components must be kept in step with Material 3 updates.
+
+---
+
+## ADR-009: Persist Game Status and Outcome with Optimistic Locking
+
+- **Status**: Accepted
+- **Date**: 2026-12-26
+- **Context**: Whether a game was over was recomputed by replaying its history. That cannot express results that are not on the board (resignation, timeout, abandonment), and without timestamps nothing could expire. `executeMove` also loaded, computed and saved the whole row without a lock, so two concurrent writes, or a join during a move, could overwrite each other.
+- **Options Considered**:
+  1. Pessimistic row locks (`SELECT ... FOR UPDATE`): simple semantics, but holds a transaction and a pooled connection while the engine replays the game.
+  2. Optimistic locking with a `version` column and a bounded retry: no locks are held, and conflicts are rare because players alternate.
+  3. An in-memory lock per game: fast, but does not protect against a second server instance (see R-01) or against queries outside the lock.
+- **Decision**: Use option 2. `games` gets `status`, `winner`, `end_reason`, `created_at`, `updated_at` and `version`. State changes are pure functions evaluated by `GameStore.update`, which reloads and re-evaluates up to five times when the version check fails.
+- **Consequences**:
+  - *Positive*: Joins, moves and later server-side endings cannot overwrite each other.
+  - *Positive*: Results that are not on the board can be stored, and old games can be found by age.
+  - *Negative*: Custom update queries must maintain `status`, `updated_at` and `version` themselves.
+  - *Negative*: Games that ended before the migration are stored as `ACTIVE` until someone tries to move or the cleanup job replays them.
+
+---
+
+## ADR-010: Version the WebSocket Protocol
+
+- **Status**: Accepted
+- **Date**: 2026-12-26
+- **Context**: Reconnecting, resigning, clocks and presence need new messages. `ServerMessage` is a sealed class, so a client that receives an unknown `type` fails to decode it and loses the connection. An unknown `ClientMessage` makes the server close the connection. Web clients are cached and can be older than the server, and self-hosted servers can be older than the web client.
+- **Options Considered**:
+  1. Only ever add optional fields to existing messages: compatible, but new events would have to be squeezed into `Move`.
+  2. A new endpoint per protocol version: a clean separation, but two handlers would have to share the games and their connections.
+  3. The client announces its version as a query parameter, and the server filters what it sends.
+- **Decision**: Use option 3. `protocolVersion=2` is part of the WebSocket URL, and a missing value means version 1. Every `ServerMessage` type declares the version that introduced it, and `GameConnection` drops newer types. From now on clients map unknown types to `ServerMessage.Unknown`. The `Snapshot` that every version 2 connection receives first proves to the client that the server speaks version 2; before that it only sends `Move`.
+- **Consequences**:
+  - *Positive*: Old and new clients can play against each other on the same server.
+  - *Positive*: A (re)connecting client always receives the complete game.
+  - *Negative*: Version 1 clients are not told about endings that are not on the board, such as a resignation. Their next move is answered with an error.

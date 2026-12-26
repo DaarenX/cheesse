@@ -35,7 +35,7 @@ internal fun LobbyCard(
             textAlign = TextAlign.Center,
         )
         TokenChip(lobby.joinToken)
-        LobbyStatus(lobby.isOpponentConnected)
+        LobbyStatus(lobby.isReconnecting)
         CheesseButton("Cancel", onCancel, Modifier.fillMaxWidth(), ButtonOptions(ButtonVariant.Outlined))
     }
 }
@@ -58,13 +58,13 @@ private fun TokenChip(token: String) {
 }
 
 @Composable
-private fun LobbyStatus(isOpponentConnected: Boolean) {
+private fun LobbyStatus(isReconnecting: Boolean) {
     val colors = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PulsingDot(if (isOpponentConnected) colors.tertiary else colors.primary)
-        AnimatedContent(isOpponentConnected) { connected ->
+        PulsingDot(if (isReconnecting) colors.error else colors.primary)
+        AnimatedContent(isReconnecting) { reconnecting ->
             Text(
-                if (connected) "Opponent joined. Starting game…" else "Waiting for opponent…",
+                if (reconnecting) "Reconnecting…" else "Waiting for opponent…",
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,
             )
