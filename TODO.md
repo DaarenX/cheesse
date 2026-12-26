@@ -39,7 +39,7 @@ Work through these in order.
 - [ ] [18: Open lobby links in the Android app](issues/18-android-app-links.md) (app side is done; the rest needs 24)
 
 ## Build and release
-- [ ] [20: Update Compose Multiplatform](issues/20-update-compose-multiplatform.md) (done except for the Xcode build in CI)
+- [x] [20: Update Compose Multiplatform](issues/20-update-compose-multiplatform.md)
 - [ ] [21: App icons for iOS, Windows and Linux](issues/21-app-icons.md) (done except for the Xcode build in CI)
 - [x] [22: Ship the minified release JAR](issues/22-release-uber-jar.md)
 - [x] [23: Use a build matrix for the desktop artifacts](issues/23-ci-build-matrix.md)

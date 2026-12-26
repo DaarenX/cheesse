@@ -9,7 +9,7 @@ The project uses 1.10.3. An earlier attempt to move to 1.11.0 failed in the Xcod
 - [x] Update `composeMultiplatform` in `gradle/libs.versions.toml` to the latest **stable** version
 - [x] Update only what the new version needs, checking the release notes: `material3`, `androidx-lifecycle`, `composeHotReload`, Kotlin. Check compatibility of Voyager and Kodein.
 - [x] `./gradlew build` passes
-- [ ] The iOS `xcodebuild` command from `pr-check.yml` passes in CI
+- [x] The iOS `xcodebuild` command from `pr-check.yml` passes in CI
 - [x] Fix new deprecation warnings that the update causes
 
 ## Approach
@@ -31,4 +31,4 @@ Updated to 1.13.0. It needs Kotlin 2.4.20 or later and `compileSdk` 37.1. `mater
 - Spring's dependency management forced Kotlin 2.4 on ktlint in `:server`, which broke it. The ktlint configurations are exempt now.
 - `compose.desktop.currentOs` is deprecated and was removed.
 - Android Gradle plugin 9.2.0 warns that it was only tested up to `compileSdk` 37.0. Updating it is out of scope.
-- The iOS code compiles on Linux, but the Xcode build has not run yet. That needs the `build-ios` job of a pull request.
+- The Xcode build passed in the `build-ios` job of pull request DaarenX/cheesse#16. The app has not been started on iOS.
