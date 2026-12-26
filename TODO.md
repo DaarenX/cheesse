@@ -14,7 +14,7 @@ Each line links to an issue in [`issues/`](issues/) with context, requirements a
 ## Online play
 Work through these in order.
 
-- [ ] [01: Cover existing server behaviour with tests](issues/01-server-test-coverage.md)
+- [x] [01: Cover existing server behaviour with tests](issues/01-server-test-coverage.md)
 - [ ] [02: Persist game status and result](issues/02-persist-game-status.md)
 - [ ] [03: Make the WebSocket protocol extensible and send a snapshot on connect](issues/03-extensible-websocket-protocol.md) (needs 02)
 - [ ] [04: Close the WebSocket when leaving a lobby or game](issues/04-close-websocket-on-cancel.md)

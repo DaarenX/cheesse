@@ -2,12 +2,6 @@ package xyz.daaren.cheesse
 
 import kotlinx.coroutines.runBlocking
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.test.web.server.LocalServerPort
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
-import org.testcontainers.postgresql.PostgreSQLContainer
 import xyz.daaren.cheesse.api.GameColorPreference
 import xyz.daaren.cheesse.api.PlayerColor
 import xyz.daaren.cheesse.domain.chess.ChessGameResult
@@ -20,20 +14,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@Testcontainers
-class GameRepetitionIntegrationTest {
-    companion object {
-        @Container
-        @ServiceConnection
-        val postgres = PostgreSQLContainer("postgres:17-alpine")
-
-        // The start position occurs for the third time after the last move.
-        private val knightShuffle = listOf("g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1", "f6g8")
-    }
-
-    @LocalServerPort
-    private var port: Int = 0
+class GameRepetitionIntegrationTest : ServerIntegrationTest() {
+    // The start position occurs for the third time after the last move.
+    private val knightShuffle = listOf("g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1", "f6g8")
 
     @Autowired
     private lateinit var gameService: GameService
@@ -63,7 +46,9 @@ class GameRepetitionIntegrationTest {
     fun `websocket replies with an error to moves after the game is over`() {
         val (created, joined) = runBlocking { startGame().also { playMoves(it.first, it.second, knightShuffle) } }
 
-        val reply = exchangeWebSocketMessage(port, gamePath(created.gameId, created.playerToken.toString()), movePayload("e2e4"))
+        val white = connect(created.gameId, created.playerToken.toString())
+        white.sendMove("e2e4")
+        val reply = white.nextText()
 
         assertTrue(reply.contains("Game is over"), reply)
         assertEquals(knightShuffle, runBlocking { gameService.getGame(joined.gameId).history.movesUci })

@@ -8,8 +8,9 @@ Issues 05 to 09 and 15 need new messages. Today that would break deployed client
 - An unknown `ClientMessage` makes the server close the connection with 1007.
 - A (re)connecting player receives no game state, only `GameStart`.
 
-Two server defects block the same work:
+Three server defects block the same work:
 - `notifyGameStartIfReady` counts sessions, so one player with two tabs starts the game alone.
+- When both players connect at the same moment, each connect sees two sessions and `GameStart` is broadcast twice (found by the tests of issue 01).
 - `broadcastToGame` calls `session.send` separately for each message. Later issues also send from timers, so sends could overlap on one session.
 
 ## Requirements

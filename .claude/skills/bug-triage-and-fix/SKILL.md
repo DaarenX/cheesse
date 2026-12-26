@@ -7,9 +7,9 @@ description: Reproduce a Cheesse bug with a failing test (server integration tes
 
 ## 1. Reproduce with a failing test
 
-**Server (REST / WebSocket / persistence)** — add a test to `server/src/test/kotlin/xyz/daaren/cheesse/GameAuthIntegrationTest.kt` (or a sibling class). It is a `@SpringBootTest` with Testcontainers Postgres, so Docker must be running.
-- HTTP: the `webTestClient()` helper in that class.
-- WebSocket: the private helpers `openWebSocket(...)` and `exchangeWebSocketMessage(...)` in that class.
+**Server (REST / WebSocket / persistence)** — add a test in `server/src/test/kotlin/xyz/daaren/cheesse/` that extends `ServerIntegrationTest` (`@SpringBootTest` with Testcontainers Postgres, so Docker must be running).
+- HTTP: `api` (`GameApi`), e.g. `api.startGame()`.
+- WebSocket: `connect(gameId, playerToken)` returns a `TestSocket` that collects every message.
 
 ```bash
 ./gradlew :server:test --tests "xyz.daaren.cheesse.GameAuthIntegrationTest.<test name>"
