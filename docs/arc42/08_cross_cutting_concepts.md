@@ -182,6 +182,7 @@ The client UI is powered by Voyager `ScreenModel`:
    - `OfflineGameSession.isTurnAllowed(color)` always returns `true`.
    - `MultiplayerGameSession.isTurnAllowed(color)` validates that `color == playerColor`.
    This ensures that UI logic never has to check concrete session types.
+4. **Open Screens Live in Memory**: `openScreensSaver` replaces Voyager's default saver, which would serialize the screens when Android puts the app in the background. That crashed the app, because a running game cannot be serialized. Games survive the background and a rotation. If Android ends the process, the app starts with the menu and the game cannot be resumed.
 
 ---
 
