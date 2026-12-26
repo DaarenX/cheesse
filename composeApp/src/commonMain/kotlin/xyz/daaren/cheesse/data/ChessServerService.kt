@@ -74,15 +74,17 @@ class ChessServerServiceImpl : ChessServerService {
                 val wsUrl = "$wsProtocol://$baseUrlWithoutProtocol/ws/game-session/$id?$query"
 
                 httpClient.webSocket(wsUrl) {
-                    launch {
-                        for (message in outgoing) {
-                            sendSerialized(message)
+                    val receiver =
+                        launch {
+                            while (true) {
+                                incoming.send(receiveDeserialized())
+                            }
                         }
+                    // Ends when the connection is closed on this side. Leaving the block then closes the socket with 1000.
+                    for (message in outgoing) {
+                        sendSerialized(message)
                     }
-
-                    while (true) {
-                        incoming.send(receiveDeserialized())
-                    }
+                    receiver.cancel()
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -99,6 +101,10 @@ class ChessServerServiceImpl : ChessServerService {
 
             override fun send(message: ClientMessage) {
                 outgoing.trySend(message)
+            }
+
+            override fun close() {
+                outgoing.close()
             }
         }
     }

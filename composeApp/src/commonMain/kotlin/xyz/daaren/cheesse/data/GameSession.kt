@@ -20,6 +20,9 @@ interface GameSession {
 
     /** Plays a legal move and updates [state] before it returns. */
     fun sendMove(moveUci: String)
+
+    /** Leaves the game. The session cannot be used afterwards. */
+    fun close()
 }
 
 data class GameSessionState(
@@ -48,4 +51,6 @@ class OfflineGameSession(
             _state.update { it.copy(history = result.history) }
         }
     }
+
+    override fun close() = Unit
 }

@@ -10,6 +10,9 @@ interface GameSessionConnection {
     val messages: Flow<ServerMessage>
 
     fun send(message: ClientMessage)
+
+    /** Ends the connection with a normal close (1000). Closing again has no effect. */
+    fun close()
 }
 
 sealed interface ConnectionState {

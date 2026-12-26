@@ -12,9 +12,15 @@ class FakeGameSessionConnection : GameSessionConnection {
     override val messages = incoming.receiveAsFlow()
 
     val sent = mutableListOf<ClientMessage>()
+    var isClosed = false
+        private set
 
     override fun send(message: ClientMessage) {
         sent.add(message)
+    }
+
+    override fun close() {
+        isClosed = true
     }
 
     fun receive(message: ServerMessage) {

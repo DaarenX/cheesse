@@ -33,6 +33,11 @@ class GameScreenModel(
         gameState.value = buildGameState(gameSession.state.value)
     }
 
+    override fun onDispose() {
+        gameSession.close()
+        super.onDispose()
+    }
+
     private fun buildGameState(session: GameSessionState): GameScreenModelApi.GameState {
         val board = chessEngineAdapter.getBoardState(session.history)
         return GameScreenModelApi.GameState(

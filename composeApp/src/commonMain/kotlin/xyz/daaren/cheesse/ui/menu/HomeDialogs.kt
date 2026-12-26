@@ -37,7 +37,11 @@ internal fun HomeDialogs(
                 close()
                 screenModel.createGame(preference)
             }
-        HomeDialog.Join -> JoinGameDialog(uiState, screenModel, close)
+        HomeDialog.Join ->
+            JoinGameDialog(uiState, screenModel) {
+                if (uiState.isLoading) screenModel.cancelWaiting()
+                close()
+            }
         HomeDialog.None -> Unit
     }
 }

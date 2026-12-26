@@ -12,6 +12,7 @@ import xyz.daaren.cheesse.domain.chess.DefaultChessEngineAdapter
 import xyz.daaren.cheesse.ui.game.GameScreenModel
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -22,12 +23,18 @@ class GameScreenModelTest {
     ) : GameSession {
         override val state = MutableStateFlow(GameSessionState())
         val sentMoves = mutableListOf<String>()
+        var isClosed = false
+            private set
 
         override fun isTurnAllowed(color: PlayerColor): Boolean = turnAllowed(color)
 
         override fun sendMove(moveUci: String) {
             sentMoves.add(moveUci)
             state.update { it.copy(history = it.history.withMove(moveUci)) }
+        }
+
+        override fun close() {
+            isClosed = true
         }
     }
 
@@ -94,6 +101,17 @@ class GameScreenModelTest {
 
         assertEquals(outcome, state.outcome)
         assertTrue(state.legalMoves.isEmpty())
+    }
+
+    @Test
+    fun `leaving the game closes the session`() {
+        val session = FakeGameSession()
+        val screenModel = GameScreenModel(session, DefaultChessEngineAdapter())
+        assertFalse(session.isClosed)
+
+        screenModel.onDispose()
+
+        assertTrue(session.isClosed)
     }
 
     @Test

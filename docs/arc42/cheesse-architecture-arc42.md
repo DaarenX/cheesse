@@ -456,7 +456,7 @@ graph TD
   - `ui/theme/`: `CheesseTheme`, light/dark color schemes, Nunito typography, shapes, `BoardColors` (`LocalBoardColors`) and `Motion` specs.
   - `ui/components/`: `CheesseButton`, `CheesseCard`, `CheesseDialog`, `CheesseTopBar`, `SegmentedChoice`, `PulsingDot`, `CheeseHolesBackground`.
 - **ScreenModels**:
-  - `HomeScreenModel`: Manages lobby state, token inputs, waiting room status, and navigation events.
+  - `HomeScreenModel`: Manages lobby state, token inputs, waiting room status, and navigation events. It owns an online session until the game starts and closes it when the player cancels; afterwards `GameScreenModel` owns it and closes it when the screen is left.
   - `GameScreenModel`: Manages the interactive chessboard state, move legality calculation, turn enforcement, and piece capture diffing.
 - **Data & Services**:
   - `ChessServerService`: High-level networking facade for REST calls and WebSocket connection establishment.

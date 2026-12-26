@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -34,6 +35,11 @@ class MultiplayerGameSession(
         // In this order, because the answer of the server may arrive on another thread and has to come last.
         _state.update { it.copy(history = it.history.withMove(moveUci)) }
         connection.send(ClientMessage.Move(moveUci))
+    }
+
+    override fun close() {
+        connection.close()
+        scope.cancel()
     }
 
     private suspend fun receiveMessages() {
