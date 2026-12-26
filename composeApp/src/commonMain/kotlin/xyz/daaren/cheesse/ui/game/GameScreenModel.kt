@@ -57,6 +57,7 @@ class GameScreenModel(
             connection = session.connection,
             opponent = session.opponent,
             canResign = session.supportsResigning && session.connection == ConnectionState.Connected && outcome == null,
+            clock = session.clock,
         )
     }
 

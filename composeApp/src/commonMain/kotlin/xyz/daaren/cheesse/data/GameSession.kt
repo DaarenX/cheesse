@@ -39,6 +39,8 @@ data class GameSessionState(
     val opponent: OpponentPresence = OpponentPresence(),
     /** Whether this is an online game on a server that knows how to resign. */
     val supportsResigning: Boolean = false,
+    /** Null if the time is unlimited. */
+    val clock: ClockReading? = null,
 )
 
 /** A disconnected opponent loses at [forfeitAt], unless that is null. */

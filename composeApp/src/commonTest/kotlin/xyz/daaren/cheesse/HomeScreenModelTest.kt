@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import xyz.daaren.cheesse.api.GameColorPreference
 import xyz.daaren.cheesse.api.ServerMessage
+import xyz.daaren.cheesse.api.TimeControl
 import xyz.daaren.cheesse.data.ConnectionCloseReason
 import xyz.daaren.cheesse.data.ConnectionState
 import xyz.daaren.cheesse.ui.menu.HomeScreenModel
@@ -65,6 +66,17 @@ class HomeScreenModelTest {
             val state = screenModel.uiState.first { it.errorMessage != null }
             assertEquals("No route", state.errorMessage)
             assertFalse(state.isLoading)
+        }
+
+    @Test
+    fun `the selected time control is requested`() =
+        runTest {
+            val blitz = TimeControl(initialMs = 180_000, incrementMs = 2_000)
+
+            screenModel.createGame(GameColorPreference.RANDOM, blitz)
+
+            screenModel.uiState.first { it.waitingLobby != null }
+            assertEquals(blitz, server.requestedTimeControl)
         }
 
     @Test

@@ -4,6 +4,7 @@ import cafe.adriel.voyager.core.model.ScreenModel
 import kotlinx.coroutines.flow.StateFlow
 import xyz.daaren.cheesse.api.GameOutcome
 import xyz.daaren.cheesse.api.PlayerColor
+import xyz.daaren.cheesse.data.ClockReading
 import xyz.daaren.cheesse.data.ConnectionState
 import xyz.daaren.cheesse.data.OpponentPresence
 import xyz.daaren.cheesse.domain.chess.ChessMove
@@ -28,5 +29,6 @@ interface GameScreenModelApi : ScreenModel {
         val connection: ConnectionState = ConnectionState.Connected,
         val opponent: OpponentPresence = OpponentPresence(),
         val canResign: Boolean = false,
+        val clock: ClockReading? = null,
     )
 }

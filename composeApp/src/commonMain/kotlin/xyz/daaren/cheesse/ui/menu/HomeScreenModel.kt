@@ -19,6 +19,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import xyz.daaren.cheesse.api.GameColorPreference
 import xyz.daaren.cheesse.api.PlayerColor
+import xyz.daaren.cheesse.api.TimeControl
 import xyz.daaren.cheesse.data.ChessServerService
 import xyz.daaren.cheesse.data.ConnectionState
 import xyz.daaren.cheesse.data.GameSession
@@ -46,12 +47,14 @@ class HomeScreenModel(
         }
     }
 
-    override fun createGame(color: GameColorPreference) =
-        startOnlineGame("Could not create game") {
-            val response = chessServerService.createGame(color)
-            val lobby = HomeScreenModelApi.WaitingLobby(response.gameId, response.playerToken, response.joinToken)
-            Seat(response.gameId, response.playerToken, response.color, lobby)
-        }
+    override fun createGame(
+        color: GameColorPreference,
+        timeControl: TimeControl?,
+    ) = startOnlineGame("Could not create game") {
+        val response = chessServerService.createGame(color, timeControl)
+        val lobby = HomeScreenModelApi.WaitingLobby(response.gameId, response.playerToken, response.joinToken)
+        Seat(response.gameId, response.playerToken, response.color, lobby)
+    }
 
     override fun joinGame(token: String) {
         val sanitizedToken = token.trim()

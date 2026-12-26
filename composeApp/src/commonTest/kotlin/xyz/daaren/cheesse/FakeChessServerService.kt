@@ -9,6 +9,7 @@ import xyz.daaren.cheesse.api.CreateGameResponse
 import xyz.daaren.cheesse.api.GameColorPreference
 import xyz.daaren.cheesse.api.JoinGameResponse
 import xyz.daaren.cheesse.api.PlayerColor
+import xyz.daaren.cheesse.api.TimeControl
 import xyz.daaren.cheesse.data.ChessServerService
 import xyz.daaren.cheesse.data.GameSessionConnection
 
@@ -32,8 +33,16 @@ class FakeChessServerService(
             connection
         }
 
-    override suspend fun createGame(color: GameColorPreference) =
-        CreateGameResponse(gameId = 1, joinToken = "join", playerId = 1, playerToken = "player", color = PlayerColor.WHITE)
+    var requestedTimeControl: TimeControl? = null
+        private set
+
+    override suspend fun createGame(
+        color: GameColorPreference,
+        timeControl: TimeControl?,
+    ): CreateGameResponse {
+        requestedTimeControl = timeControl
+        return CreateGameResponse(gameId = 1, joinToken = "join", playerId = 1, playerToken = "player", color = PlayerColor.WHITE)
+    }
 
     override suspend fun joinGame(token: String) =
         JoinGameResponse(gameId = 1, playerId = 2, playerToken = "player", color = PlayerColor.BLACK)

@@ -19,6 +19,7 @@ import xyz.daaren.cheesse.api.CreateGameResponse
 import xyz.daaren.cheesse.api.GameColorPreference
 import xyz.daaren.cheesse.api.JoinGameRequest
 import xyz.daaren.cheesse.api.JoinGameResponse
+import xyz.daaren.cheesse.api.TimeControl
 import xyz.daaren.cheesse.network.KtorGameSocketConnector
 import xyz.daaren.cheesse.network.createHttpClient
 
@@ -33,7 +34,11 @@ interface ChessServerService {
         playerToken: String,
     ): GameSessionConnection
 
-    suspend fun createGame(color: GameColorPreference): CreateGameResponse
+    /** Without a [timeControl] the time is unlimited. Older servers ignore it. */
+    suspend fun createGame(
+        color: GameColorPreference,
+        timeControl: TimeControl?,
+    ): CreateGameResponse
 
     suspend fun joinGame(token: String): JoinGameResponse
 }
@@ -62,11 +67,14 @@ class ChessServerServiceImpl : ChessServerService {
         return ReconnectingGameConnection(connector, repositoryScope).also { it.open() }
     }
 
-    override suspend fun createGame(color: GameColorPreference): CreateGameResponse =
+    override suspend fun createGame(
+        color: GameColorPreference,
+        timeControl: TimeControl?,
+    ): CreateGameResponse =
         httpClient
             .post("/games") {
                 contentType(ContentType.Application.Json)
-                setBody(CreateGameRequest(color))
+                setBody(CreateGameRequest(color, timeControl))
             }.body()
 
     override suspend fun joinGame(token: String): JoinGameResponse =

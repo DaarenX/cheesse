@@ -4,6 +4,7 @@ import cafe.adriel.voyager.core.model.ScreenModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import xyz.daaren.cheesse.api.GameColorPreference
+import xyz.daaren.cheesse.api.TimeControl
 import xyz.daaren.cheesse.data.GameSession
 
 interface HomeScreenModelApi : ScreenModel {
@@ -12,7 +13,11 @@ interface HomeScreenModelApi : ScreenModel {
 
     fun createLocalGame()
 
-    fun createGame(color: GameColorPreference)
+    /** Without a [timeControl] the time is unlimited. */
+    fun createGame(
+        color: GameColorPreference,
+        timeControl: TimeControl? = null,
+    )
 
     fun joinGame(token: String)
 

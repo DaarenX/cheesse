@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import xyz.daaren.cheesse.api.ClientMessage
+import xyz.daaren.cheesse.api.ClockState
 import xyz.daaren.cheesse.api.PlayerColor
 import xyz.daaren.cheesse.api.ServerMessage
 import xyz.daaren.cheesse.domain.chess.ChessGameHistory
@@ -55,16 +56,16 @@ class MultiplayerGameSession(
 
     private fun receive(message: ServerMessage) {
         when (message) {
-            is ServerMessage.Move -> confirm(message.toHistory())
+            is ServerMessage.Move -> confirm(message.toHistory(), message.clock)
             is ServerMessage.Snapshot -> {
-                confirm(ChessGameHistory(message.startFen, message.movesUci))
+                confirm(ChessGameHistory(message.startFen, message.movesUci), message.clock)
                 // Older servers send no snapshot and close the connection when they receive an unknown message.
                 _state.update { it.copy(outcome = message.outcome, opponent = message.opponentPresence(), supportsResigning = true) }
             }
             is ServerMessage.PlayerPresence -> if (message.color != playerColor) _state.update { it.copy(opponent = message.toPresence()) }
-            is ServerMessage.GameEnded -> _state.update { it.copy(outcome = message.outcome) }
+            is ServerMessage.GameEnded -> _state.update { it.copy(outcome = message.outcome, clock = it.clock?.stopped(message.outcome)) }
             ServerMessage.GameStart -> _state.update { it.copy(isStarted = true) }
-            is ServerMessage.Error -> confirm(confirmedHistory)
+            is ServerMessage.Error -> _state.update { it.copy(history = confirmedHistory) }
             ServerMessage.Unknown -> Unit
         }
     }
@@ -76,9 +77,13 @@ class MultiplayerGameSession(
     private fun deadline(inMs: Long?): TimeMark? = inMs?.let { timeSource.markNow() + it.milliseconds }
 
     /** Also takes back an own move that is not part of [history]. */
-    private fun confirm(history: ChessGameHistory) {
+    private fun confirm(
+        history: ChessGameHistory,
+        clock: ClockState?,
+    ) {
         confirmedHistory = history
-        _state.update { it.copy(history = history) }
+        val reading = clock?.let { ClockReading(it, timeSource.markNow()) }
+        _state.update { it.copy(history = history, clock = reading) }
     }
 }
 

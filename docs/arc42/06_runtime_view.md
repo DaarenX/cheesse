@@ -262,6 +262,7 @@ sequenceDiagram
 
 - If the player with time left only has a king, the timeout is a draw.
 - Clocks keep running while a player is disconnected.
+- Between two messages the clients count down themselves. At 0:00 they wait for `GameEnded`.
 - Timers are lost when the server restarts. The next connect checks the saved clock and either ends the game or starts the timer again.
 
 ---

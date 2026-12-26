@@ -181,7 +181,7 @@ graph TD
 
 - **Screens**:
   - `HomeScreen` (`ui/menu/`): Hero with logo, action card (local game, create online game, join with token, settings), the create/join dialogs (`HomeDialogs.kt`), the waiting lobby (`LobbyCard.kt`), and errors as a snackbar.
-  - `GameScreen` (`ui/game/`): Lays out the board between two `PlayerBar`s (portrait) or beside them (landscape, `GameLayout.kt`), and shows the dialogs of a game (`GamePrompts.kt`, `GameDialogs.kt`). Leaving a running online game asks for confirmation first (`GameExit`), also for the Android back gesture, which `App` passes to screens that implement `BackInterceptor`.
+  - `GameScreen` (`ui/game/`): Lays out the board between two `PlayerBar`s (portrait) or beside them (landscape, `GameLayout.kt`). The bars show the captured pieces, a disconnected opponent and, in timed games, the clock (`Countdown.kt`). It also shows the dialogs of a game (`GamePrompts.kt`, `GameDialogs.kt`). Leaving a running online game asks for confirmation first (`GameExit`), also for the Android back gesture, which `App` passes to screens that implement `BackInterceptor`.
   - `SettingsScreen`: Allows users to configure and persist the backend server URL.
 - **Board** (`ui/game/board/`):
   - `Chessboard`: Orchestrates selection, drops and promotion; holds only UI state.
@@ -198,6 +198,7 @@ graph TD
 - **Data & Services**:
   - `ChessServerService`: High-level networking facade for REST calls and WebSocket connection establishment.
   - `GameSession`: Polymorphic abstraction (`isTurnAllowed`, `sendMove`, and `state` as a `StateFlow` of history, outcome and connection) with implementations `OfflineGameSession` (local game) and `MultiplayerGameSession` (online game). The latter folds every `ServerMessage` into its state, so screens that start observing late miss nothing. It shows a move before the server confirms it and takes it back when the server answers with `Error`.
+  - `ClockReading`: The clocks as the server last reported them. Counts down locally on a monotonic clock until the next report, and never ends a game itself.
   - `GameSessionConnection`: The connection of an online game: `messages`, `send`, `close` and `state` (`Connecting`, `Connected`, `Reconnecting`, `Closed(reason)`). `ReconnectingGameConnection` implements it on top of a `GameSocketConnector` (one connection attempt, implemented with Ktor by `KtorGameSocketConnector`) and `ReconnectBackoff` (the waiting times), so the retry behaviour is tested without a network.
   - `KodeinProvider`: Application dependency injection module binding singletons, providers, and factory view models.
 

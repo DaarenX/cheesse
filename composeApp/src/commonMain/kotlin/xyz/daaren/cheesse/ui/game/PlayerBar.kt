@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import xyz.daaren.cheesse.api.PlayerColor
+import xyz.daaren.cheesse.data.ClockReading
 import xyz.daaren.cheesse.data.OpponentPresence
 import xyz.daaren.cheesse.domain.chess.ChessPiece
 import xyz.daaren.cheesse.domain.chess.ChessPieceType
@@ -34,7 +35,6 @@ import xyz.daaren.cheesse.ui.game.board.PieceGlyph
 import xyz.daaren.cheesse.ui.theme.CheesseTheme
 import xyz.daaren.cheesse.ui.theme.Motion
 import xyz.daaren.cheesse.ui.theme.PillShape
-import kotlin.time.TimeMark
 
 data class PlayerBarState(
     val color: PlayerColor,
@@ -44,6 +44,8 @@ data class PlayerBarState(
     val lead: Int,
     /** Set while this player is disconnected and the game still runs. */
     val absence: OpponentPresence? = null,
+    /** Null if the time is unlimited. */
+    val clock: ClockReading? = null,
 )
 
 fun playerBarState(
@@ -57,6 +59,7 @@ fun playerBarState(
     captured = capturedBy(color, gameState.capturedPieces),
     lead = materialLead(color, gameState.piecePositions.map { it.first }),
     absence = gameState.opponent.takeIf { !it.isConnected && youColor == color.opposite() && gameState.outcome == null },
+    clock = gameState.clock,
 )
 
 /** One side of the game: who it is, what they captured, and whether it's their move. */
@@ -82,8 +85,21 @@ fun PlayerBar(
         Avatar(state.color)
         Column(Modifier.weight(1f)) {
             NameRow(state)
-            if (state.absence == null) CapturedStrip(state.captured, state.lead) else DisconnectedNotice(state.absence.forfeitAt)
+            // The same line, so the bar keeps its size and fits on narrow screens.
+            Row(Modifier.height(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (state.absence == null) CapturedStrip(state.captured, state.lead) else DisconnectedText(state.absence.forfeitAt)
+            }
         }
+        TurnIndicator(state)
+    }
+}
+
+/** In timed games, the clock and the color of the bar show whose turn it is. There is no room for both on phones. */
+@Composable
+private fun TurnIndicator(state: PlayerBarState) {
+    if (state.clock != null) {
+        ClockText(state.clock, state.color)
+    } else {
         AnimatedVisibility(state.isTurn, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
             TurnBadge()
         }
@@ -121,18 +137,16 @@ private fun CapturedStrip(
     captured: List<ChessPiece>,
     lead: Int,
 ) {
-    Row(Modifier.height(20.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
-            captured.forEach { PieceGlyph(it, Modifier.size(18.dp)) }
-        }
-        if (lead > 0) {
-            Text(
-                "+$lead",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 6.dp),
-            )
-        }
+    Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
+        captured.forEach { PieceGlyph(it, Modifier.size(18.dp)) }
+    }
+    if (lead > 0) {
+        Text(
+            "+$lead",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 6.dp),
+        )
     }
 }
 
@@ -141,19 +155,5 @@ private fun TurnBadge() {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         PulsingDot(MaterialTheme.colorScheme.primary)
         Text("to move", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-/** Takes the place of the captured pieces, so the bar keeps its size on narrow screens. */
-@Composable
-private fun DisconnectedNotice(forfeitAt: TimeMark?) {
-    val remaining by rememberCountdown(forfeitAt)
-    Box(Modifier.height(20.dp), contentAlignment = Alignment.CenterStart) {
-        Text(
-            remaining?.let { "Disconnected · ${formatCountdown(it)}" } ?: "Disconnected",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.error,
-            maxLines = 1,
-        )
     }
 }
