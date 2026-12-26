@@ -22,6 +22,9 @@ interface GameSession {
     /** Plays a legal move and updates [state] before it returns. */
     fun sendMove(moveUci: String)
 
+    /** Asks the server to end the game as a loss. Local games cannot be resigned. */
+    fun resign() = Unit
+
     /** Leaves the game. The session cannot be used afterwards. */
     fun close()
 }
@@ -34,6 +37,8 @@ data class GameSessionState(
     val isStarted: Boolean = true,
     val connection: ConnectionState = ConnectionState.Connected,
     val opponent: OpponentPresence = OpponentPresence(),
+    /** Whether this is an online game on a server that knows how to resign. */
+    val supportsResigning: Boolean = false,
 )
 
 /** A disconnected opponent loses at [forfeitAt], unless that is null. */

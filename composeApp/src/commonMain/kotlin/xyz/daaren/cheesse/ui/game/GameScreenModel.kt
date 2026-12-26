@@ -34,6 +34,10 @@ class GameScreenModel(
         gameState.value = buildGameState(gameSession.state.value)
     }
 
+    override fun resign() {
+        if (gameState.value.canResign) gameSession.resign()
+    }
+
     override fun onDispose() {
         gameSession.close()
         super.onDispose()
@@ -41,16 +45,18 @@ class GameScreenModel(
 
     private fun buildGameState(session: GameSessionState): GameScreenModelApi.GameState {
         val board = chessEngineAdapter.getBoardState(session.history)
+        val outcome = session.outcome ?: board.gameResult.toOutcome()
         return GameScreenModelApi.GameState(
             piecePositions = board.piecePositions,
             legalMoves = board.playableMoves(session),
             turn = board.turn,
             capturedPieces = board.capturedPieces,
-            outcome = session.outcome ?: board.gameResult.toOutcome(),
+            outcome = outcome,
             lastMove = board.lastMove,
             checkedKingSquare = board.checkedKingSquare,
             connection = session.connection,
             opponent = session.opponent,
+            canResign = session.supportsResigning && session.connection == ConnectionState.Connected && outcome == null,
         )
     }
 

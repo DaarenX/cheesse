@@ -120,8 +120,8 @@ sequenceDiagram
     Engine-->>GS: ChessMoveResult.Success(newHistory, newFen, newPgn)
     GS->>Repo: GameChange(Success, updated game)
     Note over Repo: Saves with a version check. On a conflict it reloads and evaluates the move again
-    Repo-->>GS: MoveExecutionResult.Success
-    GS-->>WSHandler: MoveExecutionResult.Success(savedGame)
+    Repo-->>GS: PlayerActionResult.Success
+    GS-->>WSHandler: PlayerActionResult.Success(savedGame)
     WSHandler-->>Session: WebSocket Broadcast: ServerMessage.Move(newFen, startFen, movesUci)
     WSHandler-->>OpponentSession: WebSocket Broadcast: ServerMessage.Move(newFen, startFen, movesUci)
     Session->>Model: state emits the confirmed history
@@ -199,7 +199,36 @@ sequenceDiagram
 
 ---
 
-## 6.6 Scenario 6: Local Pass-and-Play Gameplay
+## 6.6 Scenario 6: Resignation
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Player as White Player
+    participant UI as GameScreen UI
+    participant Session as MultiplayerGameSession
+    participant Coord as GameSessionCoordinator
+    participant GPS as GamePlayService
+    participant Opponent as Opponent MultiplayerGameSession
+
+    Player->>UI: Flag button, back arrow or Android back gesture
+    UI-->>Player: "Resign this game?"
+    Player->>UI: Resign
+    UI->>Session: resign()
+    Session->>Coord: ClientMessage.Resign
+    Coord->>GPS: resign(participant)
+    GPS-->>Coord: GameEnded(Black wins by RESIGNATION)
+    Coord-->>Session: ServerMessage.GameEnded(outcome)
+    Coord-->>Opponent: ServerMessage.GameEnded(outcome)
+```
+
+- The client does not end the game itself. It waits for `GameEnded`.
+- Without a connection, or on a server without protocol version 2, the dialog offers to leave the game instead.
+- In a `WAITING` or `FINISHED` game the sender receives an `Error` and nothing changes.
+
+---
+
+## 6.7 Scenario 7: Local Pass-and-Play Gameplay
 
 For local offline gameplay, no network activity occurs:
 

@@ -44,6 +44,10 @@ class MultiplayerGameSession(
         connection.send(ClientMessage.Move(moveUci))
     }
 
+    override fun resign() {
+        connection.send(ClientMessage.Resign)
+    }
+
     override fun close() {
         connection.close()
         scope.cancel()
@@ -54,7 +58,8 @@ class MultiplayerGameSession(
             is ServerMessage.Move -> confirm(message.toHistory())
             is ServerMessage.Snapshot -> {
                 confirm(ChessGameHistory(message.startFen, message.movesUci))
-                _state.update { it.copy(outcome = message.outcome, opponent = message.opponentPresence()) }
+                // Older servers send no snapshot and close the connection when they receive an unknown message.
+                _state.update { it.copy(outcome = message.outcome, opponent = message.opponentPresence(), supportsResigning = true) }
             }
             is ServerMessage.PlayerPresence -> if (message.color != playerColor) _state.update { it.copy(opponent = message.toPresence()) }
             is ServerMessage.GameEnded -> _state.update { it.copy(outcome = message.outcome) }

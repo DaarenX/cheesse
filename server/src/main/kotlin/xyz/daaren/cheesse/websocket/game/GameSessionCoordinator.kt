@@ -8,7 +8,7 @@ import xyz.daaren.cheesse.api.ServerMessage
 import xyz.daaren.cheesse.domain.game.Game
 import xyz.daaren.cheesse.domain.game.GamePlayService
 import xyz.daaren.cheesse.domain.game.GameService
-import xyz.daaren.cheesse.domain.game.MoveExecutionResult
+import xyz.daaren.cheesse.domain.game.PlayerActionResult
 
 /** Reacts to everything that happens on the connections of a game and tells the players about it. */
 @Component
@@ -35,9 +35,12 @@ class GameSessionCoordinator(
         connection: GameConnection,
         message: ClientMessage,
     ) = locks.withLock(connection.gameId) {
-        when (message) {
-            is ClientMessage.Move -> connection.handleResult(gamePlayService.executeMove(connection.participant, message.moveUci))
-        }
+        val result =
+            when (message) {
+                is ClientMessage.Move -> gamePlayService.executeMove(connection.participant, message.moveUci)
+                ClientMessage.Resign -> gamePlayService.resign(connection.participant)
+            }
+        connection.handleResult(result)
     }
 
     suspend fun disconnected(connection: GameConnection) =
@@ -65,14 +68,15 @@ class GameSessionCoordinator(
         )
     }
 
-    private fun GameConnection.handleResult(result: MoveExecutionResult) =
+    private fun GameConnection.handleResult(result: PlayerActionResult) =
         when (result) {
-            is MoveExecutionResult.Success -> announceMove(result.game)
-            is MoveExecutionResult.GameOver -> reject("Game is over: ${result.outcome.reason}")
-            MoveExecutionResult.WaitingForOpponent -> reject("Waiting for an opponent to join")
-            MoveExecutionResult.NotYourTurn -> reject("It is not your turn")
-            is MoveExecutionResult.IllegalMove -> reject("Illegal move: ${result.moveUci}")
-            MoveExecutionResult.GameNotFound -> {
+            is PlayerActionResult.Success -> announceMove(result.game)
+            is PlayerActionResult.GameEnded -> announcer.gameEnded(gameId, result.outcome)
+            is PlayerActionResult.GameOver -> reject("Game is over: ${result.outcome.reason}")
+            PlayerActionResult.WaitingForOpponent -> reject("Waiting for an opponent to join")
+            PlayerActionResult.NotYourTurn -> reject("It is not your turn")
+            is PlayerActionResult.IllegalMove -> reject("Illegal move: ${result.moveUci}")
+            PlayerActionResult.GameNotFound -> {
                 reject("Game $gameId does not exist")
                 close(CloseStatus.POLICY_VIOLATION)
             }

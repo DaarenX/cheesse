@@ -17,6 +17,10 @@ Real-time WebSocket communication relies on sealed class hierarchies annotated w
 sealed class ClientMessage {
     @Serializable
     data class Move(val moveUci: String) : ClientMessage()
+
+    // Since protocol version 2
+    @Serializable
+    data object Resign : ClientMessage()
 }
 
 @Serializable

@@ -15,6 +15,8 @@ interface GameScreenModelApi : ScreenModel {
 
     fun makeMove(moveUci: String)
 
+    fun resign()
+
     data class GameState(
         val piecePositions: List<Pair<ChessPiece, ChessSquare>>,
         val legalMoves: List<ChessMove>,
@@ -25,5 +27,6 @@ interface GameScreenModelApi : ScreenModel {
         val checkedKingSquare: ChessSquare? = null,
         val connection: ConnectionState = ConnectionState.Connected,
         val opponent: OpponentPresence = OpponentPresence(),
+        val canResign: Boolean = false,
     )
 }

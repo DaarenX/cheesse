@@ -20,7 +20,7 @@ Work through these in order.
 - [x] [04: Close the WebSocket when leaving a lobby or game](issues/04-close-websocket-on-cancel.md)
 - [x] [05: Reconnect the client automatically](issues/05-client-reconnection.md) (needs 03, 04)
 - [x] [06: Handle disconnected players: notice, then forfeit](issues/06-disconnect-handling.md) (needs 02, 03, 05)
-- [ ] [07: Resign an online game](issues/07-resigning.md) (needs 02, 03)
+- [x] [07: Resign an online game](issues/07-resigning.md) (needs 02, 03)
 - [ ] [08: Time controls: server clock](issues/08-time-control-server.md) (needs 02, 03)
 - [ ] [09: Time controls: selection and clock display](issues/09-time-control-client.md) (needs 08)
 - [ ] [10: Delete abandoned lobbies and games](issues/10-game-cleanup.md) (needs 02)

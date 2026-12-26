@@ -12,6 +12,10 @@ sealed class ClientMessage {
     data class Move(
         val moveUci: String,
     ) : ClientMessage()
+
+    /** Protocol version 2. Allowed on either player's turn. */
+    @Serializable
+    data object Resign : ClientMessage()
 }
 
 /** The class names are part of the protocol, so do not move or rename existing messages. */

@@ -11,7 +11,7 @@ import xyz.daaren.cheesse.domain.game.CreatedGame
 import xyz.daaren.cheesse.domain.game.GamePlayService
 import xyz.daaren.cheesse.domain.game.GameService
 import xyz.daaren.cheesse.domain.game.JoinedGame
-import xyz.daaren.cheesse.domain.game.MoveExecutionResult
+import xyz.daaren.cheesse.domain.game.PlayerActionResult
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -45,7 +45,7 @@ class GameRepetitionIntegrationTest : ServerIntegrationTest() {
             playMoves(created, joined, knightShuffle)
 
             val result = gamePlayService.executeMove(created.asParticipant(), "e2e4")
-            assertEquals(MoveExecutionResult.GameOver(GameOutcome(null, GameEndReason.THREEFOLD_REPETITION)), result)
+            assertEquals(PlayerActionResult.GameOver(GameOutcome(null, GameEndReason.THREEFOLD_REPETITION)), result)
         }
 
     @Test
@@ -71,7 +71,7 @@ class GameRepetitionIntegrationTest : ServerIntegrationTest() {
     ) {
         moves.forEachIndexed { index, moveUci ->
             val player = if (index % 2 == 0) white.asParticipant() else black.asParticipant()
-            assertIs<MoveExecutionResult.Success>(gamePlayService.executeMove(player, moveUci))
+            assertIs<PlayerActionResult.Success>(gamePlayService.executeMove(player, moveUci))
         }
     }
 

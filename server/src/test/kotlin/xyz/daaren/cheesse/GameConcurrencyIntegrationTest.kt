@@ -14,7 +14,7 @@ import xyz.daaren.cheesse.domain.game.GameChange
 import xyz.daaren.cheesse.domain.game.GamePlayService
 import xyz.daaren.cheesse.domain.game.GameService
 import xyz.daaren.cheesse.domain.game.GameStore
-import xyz.daaren.cheesse.domain.game.MoveExecutionResult
+import xyz.daaren.cheesse.domain.game.PlayerActionResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -56,8 +56,8 @@ class GameConcurrencyIntegrationTest : ServerIntegrationTest() {
 
                 val results = moveAtOnce(white, listOf("e2e4", "d2d4"))
 
-                val played = results.filterIsInstance<MoveExecutionResult.Success>().single()
-                assertEquals(1, results.count { it == MoveExecutionResult.NotYourTurn })
+                val played = results.filterIsInstance<PlayerActionResult.Success>().single()
+                assertEquals(1, results.count { it == PlayerActionResult.NotYourTurn })
                 assertEquals(played.game.history, gameService.getGame(gameId).history)
             }
         }
@@ -81,7 +81,7 @@ class GameConcurrencyIntegrationTest : ServerIntegrationTest() {
     private suspend fun moveAtOnce(
         player: AuthenticatedParticipant,
         moves: List<String>,
-    ): List<MoveExecutionResult> =
+    ): List<PlayerActionResult> =
         coroutineScope {
             moves.map { move -> async(Dispatchers.IO) { gamePlayService.executeMove(player, move) } }.awaitAll()
         }

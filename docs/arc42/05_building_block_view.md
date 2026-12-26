@@ -78,7 +78,7 @@ The `:shared` module provides the shared contracts, engine abstraction, and doma
   - `JoinGameResponse`: Returns credentials for joining player (`gameId`, `playerId`, `playerToken`, `color`).
 - **`xyz.daaren.cheesse.api.GameOutcome`**: `GameStatus` (`WAITING`, `ACTIVE`, `FINISHED`), `GameEndReason` and `GameOutcome(winner, reason)`, where no winner means a draw. `ChessGameResult.toOutcome()` maps results on the board to it; resignation, timeout and abandonment only exist as outcomes.
 - **`xyz.daaren.cheesse.api.GameMoveMessage`**:
-  - `ClientMessage`: Sealed class for inbound frames (`Move(moveUci: String)`).
+  - `ClientMessage`: Sealed class for inbound frames (`Move(moveUci: String)`, and since protocol version 2 `Resign`).
   - `ServerMessage`: Sealed class for outbound frames (`Move(fen: String, startFen: String?, movesUci: List<String>)`, `Error(message: String)`, `GameStart`, and since protocol version 2 `Snapshot(startFen, movesUci, outcome, …)`, `GameEnded(outcome)` and `PlayerPresence(color, connected, forfeitInMs)`). `Unknown` stands in for types of newer servers.
 
 ### 5.2.2 Whitebox `:server`
@@ -100,7 +100,7 @@ graph TD
         GPS["GamePlayService"]
         STORE["GameStore (optimistic locking)"]
         CEC["ChessEngineConfiguration (@Bean ChessEngineAdapter)"]
-        GModels["Game, PlayerSeat, AuthenticatedParticipant, MoveExecutionResult"]
+        GModels["Game, PlayerSeat, AuthenticatedParticipant, PlayerActionResult"]
         GExceptions["GameNotFoundException, GameFullException"]
     end
 
@@ -129,7 +129,7 @@ graph TD
 - **`GameExceptionHandler`**: `@RestControllerAdvice` converting domain exceptions into standardized HTTP responses (404 Not Found, 409 Conflict, 400 Bad Request).
 - **`GameSessionWebSocketHandler`**, **`GameSessionCoordinator`**, **`GameConnectionRegistry`**: The WebSocket gateway, see 5.3.2. Authentication is delegated to `GameService` and move execution to `GamePlayService`.
 - **`GameService`**: Creates, joins and looks up games: transactional lobby creation, atomic player seat assignments and token authentication.
-- **`GamePlayService`**: Decides what a move does to a game, including rejecting moves in `WAITING` and `FINISHED` games.
+- **`GamePlayService`**: Decides what a move, a resignation or an abandonment does to a game. Rejects everything in `WAITING` and `FINISHED` games.
 - **`GameStore`**: Loads games and saves changes with optimistic locking and bounded retries.
 - **`ChessEngineConfiguration`**: Spring `@Configuration` defining a `@Bean` supplying the shared `DefaultChessEngineAdapter` to `GamePlayService`.
 - **`GameRepository`**: R2DBC repository executing reactive queries (`findByJoinToken`, atomic SQL queries `assignWhitePlayer` and `assignBlackPlayer`).
@@ -173,7 +173,7 @@ graph TD
 
 - **Screens**:
   - `HomeScreen` (`ui/menu/`): Hero with logo, action card (local game, create online game, join with token, settings), the create/join dialogs (`HomeDialogs.kt`), the waiting lobby (`LobbyCard.kt`), and errors as a snackbar.
-  - `GameScreen` (`ui/game/`): Lays out the board between two `PlayerBar`s (portrait) or beside them (landscape, `GameLayout.kt`), and shows the promotion and game-over dialogs (`GameDialogs.kt`).
+  - `GameScreen` (`ui/game/`): Lays out the board between two `PlayerBar`s (portrait) or beside them (landscape, `GameLayout.kt`), and shows the dialogs of a game (`GamePrompts.kt`, `GameDialogs.kt`). Leaving a running online game asks for confirmation first (`GameExit`), also for the Android back gesture, which `App` passes to screens that implement `BackInterceptor`.
   - `SettingsScreen`: Allows users to configure and persist the backend server URL.
 - **Board** (`ui/game/board/`):
   - `Chessboard`: Orchestrates selection, drops and promotion; holds only UI state.
@@ -202,9 +202,9 @@ graph TD
 A move is a pure function from the current `Game` to a `GameChange` (a result for the player, plus the new state if there is one). `GameStore` handles loading, saving and concurrency:
 
 ```kotlin
-suspend fun executeMove(player: AuthenticatedParticipant, moveUci: String): MoveExecutionResult =
+suspend fun executeMove(player: AuthenticatedParticipant, moveUci: String): PlayerActionResult =
     gameStore.update(player.gameId) { game -> game.evaluateMove(player.color, moveUci) }
-        ?: MoveExecutionResult.GameNotFound
+        ?: PlayerActionResult.GameNotFound
 ```
 
 `evaluateMove` checks in this order:
@@ -212,6 +212,8 @@ suspend fun executeMove(player: AuthenticatedParticipant, moveUci: String): Move
 1. The game is `WAITING` → `WaitingForOpponent`; it already has an outcome → `GameOver`.
 2. It is the other player's turn → `NotYourTurn`.
 3. The engine replays the full history and validates the move → `IllegalMove`, or `Success` with the new FEN, PGN and history. If the move ends the game, `FINISHED` and the outcome are part of the same write.
+
+Resignation and abandonment work the same way: the change finishes the game if it is `ACTIVE`, and does nothing otherwise.
 
 `GameStore.update` saves with optimistic locking (`games.version`). If another write got in between, it reloads the game and evaluates the change again, at most five times (ADR-009).
 

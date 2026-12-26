@@ -22,9 +22,9 @@ This section outlines known technical risks, architectural trade-offs, and track
 - **Current State**: Games have no time limit; players can take unlimited time to move.
 - **Remediation Plan**: Introduce a game time control parameter (e.g., 3+2 Blitz, 10+0 Rapid) at lobby creation. Track remaining player clock time server-side and deduct duration between move timestamps.
 
-### 2. Resignation & Draw Offer Protocol
-- **Current State**: Players can only end games through checkmate or board-detected draws.
-- **Remediation Plan**: Add `ClientMessage.Resign` and `ClientMessage.OfferDraw` / `AcceptDraw` variants to the shared message protocol.
+### 2. Draw Offer Protocol
+- **Current State**: Players can resign, but they cannot agree on a draw.
+- **Remediation Plan**: Add `ClientMessage.OfferDraw` / `AcceptDraw` variants to the shared message protocol.
 
 ### 3. Shareable Direct Links
 - **Current State**: Opponents must manually copy and paste the join token into a text field.

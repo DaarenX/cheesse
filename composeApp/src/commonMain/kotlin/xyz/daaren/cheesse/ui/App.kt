@@ -31,7 +31,7 @@ fun App() {
     withDI(dependencyInjection) {
         CheesseTheme {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Navigator(HomeScreen()) { navigator ->
+                Navigator(HomeScreen(), onBackPressed = { (it as? BackInterceptor)?.allowsBack() ?: true }) { navigator ->
                     ScreenTransition(navigator, transition = { slideAndFade(navigator.lastEvent == StackEvent.Pop) })
                 }
             }

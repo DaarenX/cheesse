@@ -12,6 +12,11 @@ class MessageFormatTest {
     }
 
     @Test
+    fun `resign keeps its format`() {
+        assertFormat("""{"type":"xyz.daaren.cheesse.api.ClientMessage.Resign"}""", ClientMessage.Resign)
+    }
+
+    @Test
     fun `server move keeps its format`() {
         assertFormat(
             """{"type":"xyz.daaren.cheesse.api.ServerMessage.Move","fen":"fen","startFen":"start","movesUci":["e2e4"]}""",

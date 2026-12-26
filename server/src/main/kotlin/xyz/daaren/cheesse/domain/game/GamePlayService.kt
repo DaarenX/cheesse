@@ -18,9 +18,14 @@ class GamePlayService(
     suspend fun executeMove(
         player: AuthenticatedParticipant,
         moveUci: String,
-    ): MoveExecutionResult =
+    ): PlayerActionResult =
         gameStore.update(player.gameId) { game -> game.evaluateMove(player.color, moveUci) }
-            ?: MoveExecutionResult.GameNotFound
+            ?: PlayerActionResult.GameNotFound
+
+    /** Allowed on either player's turn. */
+    suspend fun resign(player: AuthenticatedParticipant): PlayerActionResult =
+        gameStore.update(player.gameId) { game -> game.evaluateResignation(player.color) }
+            ?: PlayerActionResult.GameNotFound
 
     /** Ends the game because the player of [color] left it. Returns null if there is no running game to end. */
     suspend fun abandon(
@@ -35,24 +40,41 @@ class GamePlayService(
         return GameChange(actual, finish(actual))
     }
 
+    private fun Game.evaluateResignation(color: PlayerColor): GameChange<PlayerActionResult> {
+        val ending = endEarly(GameOutcome(color.opposite(), GameEndReason.RESIGNATION))
+        return if (ending.result == null) {
+            GameChange(notRunning() ?: error("Game $id could not be resigned"))
+        } else {
+            GameChange(PlayerActionResult.GameEnded(ending.result), ending.updated)
+        }
+    }
+
+    /** Why nobody can act in this game, or null if it is running. */
+    private fun Game.notRunning(): PlayerActionResult? =
+        when {
+            status == GameStatus.WAITING -> PlayerActionResult.WaitingForOpponent
+            outcome != null -> PlayerActionResult.GameOver(outcome)
+            else -> null
+        }
+
     private fun Game.evaluateMove(
         color: PlayerColor,
         moveUci: String,
-    ): GameChange<MoveExecutionResult> =
-        when {
-            status == GameStatus.WAITING -> GameChange(MoveExecutionResult.WaitingForOpponent)
-            outcome != null -> GameChange(MoveExecutionResult.GameOver(outcome))
-            chessEngineAdapter.activePlayerColor(fen) != color -> GameChange(MoveExecutionResult.NotYourTurn)
+    ): GameChange<PlayerActionResult> {
+        notRunning()?.let { return GameChange(it) }
+        return when {
+            chessEngineAdapter.activePlayerColor(fen) != color -> GameChange(PlayerActionResult.NotYourTurn)
             else -> play(moveUci)
         }
+    }
 
-    private fun Game.play(moveUci: String): GameChange<MoveExecutionResult> =
+    private fun Game.play(moveUci: String): GameChange<PlayerActionResult> =
         when (val moveResult = chessEngineAdapter.applyMove(history, moveUci)) {
-            is ChessMoveResult.IllegalMove -> GameChange(MoveExecutionResult.IllegalMove(moveUci))
+            is ChessMoveResult.IllegalMove -> GameChange(PlayerActionResult.IllegalMove(moveUci))
             is ChessMoveResult.GameOver -> finishLegacyGame(moveResult)
             is ChessMoveResult.Success -> {
                 val moved = afterMove(moveResult)
-                GameChange(MoveExecutionResult.Success(moved), moved)
+                GameChange(PlayerActionResult.Success(moved), moved)
             }
         }
 
@@ -63,8 +85,8 @@ class GamePlayService(
     }
 
     /** Games that ended before the status column existed were migrated as active. */
-    private fun Game.finishLegacyGame(moveResult: ChessMoveResult.GameOver): GameChange<MoveExecutionResult> {
+    private fun Game.finishLegacyGame(moveResult: ChessMoveResult.GameOver): GameChange<PlayerActionResult> {
         val outcome = moveResult.gameResult.toOutcome() ?: error("Game $id is over without an outcome")
-        return GameChange(MoveExecutionResult.GameOver(outcome), finish(outcome))
+        return GameChange(PlayerActionResult.GameOver(outcome), finish(outcome))
     }
 }
