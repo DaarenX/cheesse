@@ -9,6 +9,7 @@ import xyz.daaren.cheesse.api.GameColorPreference
 import xyz.daaren.cheesse.api.GameResponse
 import xyz.daaren.cheesse.api.JoinGameRequest
 import xyz.daaren.cheesse.api.JoinGameResponse
+import xyz.daaren.cheesse.api.TimeControl
 
 /** Calls the REST endpoints of the server under test. */
 class GameApi(
@@ -16,8 +17,11 @@ class GameApi(
 ) {
     val client: WebTestClient = WebTestClient.bindToServer().baseUrl("http://localhost:$port").build()
 
-    fun createGame(color: GameColorPreference = GameColorPreference.WHITE): CreateGameResponse =
-        post("/games", CreateGameRequest(color))
+    fun createGame(
+        color: GameColorPreference = GameColorPreference.WHITE,
+        timeControl: TimeControl? = null,
+    ): CreateGameResponse =
+        post("/games", CreateGameRequest(color, timeControl))
             .expectStatus()
             .isCreated
             .expectBody<CreateGameResponse>()
@@ -44,8 +48,8 @@ class GameApi(
             .responseBody!!
 
     /** Creates a game and joins it: the creator plays white. */
-    fun startGame(): StartedGame {
-        val white = createGame()
+    fun startGame(timeControl: TimeControl? = null): StartedGame {
+        val white = createGame(timeControl = timeControl)
         return StartedGame(white, joinGame(white.joinToken))
     }
 

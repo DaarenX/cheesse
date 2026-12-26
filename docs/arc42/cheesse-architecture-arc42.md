@@ -192,8 +192,8 @@ graph LR
 
 | Method | URI Path | Request Payload | Response Payload | HTTP Status | Description |
 |---|---|---|---|---|---|
-| `POST` | `/games` | `{"color": "WHITE" \| "BLACK" \| "RANDOM"}` | `{"gameId": Long, "joinToken": UUID, "playerId": Long, "playerToken": UUID, "color": "WHITE" \| "BLACK"}` | `201 Created` | Creates a new game session. Allocates join token and host seat. |
-| `POST` | `/games/join` | `{"token": "UUID"}` | `{"gameId": Long, "playerId": Long, "playerToken": UUID, "color": "WHITE" \| "BLACK"}` | `200 OK` / `404 Not Found` / `409 Conflict` | Claims the vacant seat in an existing lobby using the join token. |
+| `POST` | `/games` | `{"color": "WHITE" \| "BLACK" \| "RANDOM", "timeControl": {"initialMs": Long, "incrementMs": Long}?}` | `{"gameId": Long, "joinToken": UUID, "playerId": Long, "playerToken": UUID, "color": "WHITE" \| "BLACK", "timeControl": TimeControl?}` | `201 Created` / `400 Bad Request` | Creates a new game session. Allocates join token and host seat. Without `timeControl` the time is unlimited. The initial time has to be 1 to 180 minutes and the increment 0 to 60 seconds. |
+| `POST` | `/games/join` | `{"token": "UUID"}` | `{"gameId": Long, "playerId": Long, "playerToken": UUID, "color": "WHITE" \| "BLACK", "timeControl": TimeControl?}` | `200 OK` / `404 Not Found` / `409 Conflict` | Claims the vacant seat in an existing lobby using the join token. |
 | `GET` | `/games/{id}` | *None* | `{"id": Long, "fen": String, "pgn": String, "whitePlayerId": Long?, "blackPlayerId": Long?, "status": "WAITING" \| "ACTIVE" \| "FINISHED", "outcome": {"winner": "WHITE" \| "BLACK" \| null, "reason": GameEndReason}?}` | `200 OK` / `404 Not Found` | Queries current game state by ID. |
 
 #### 2. Real-Time Protocol (WebSocket, Port 8080)
@@ -207,8 +207,8 @@ graph LR
   - `{"type": "xyz.daaren.cheesse.api.ClientMessage.Resign"}` (version 2): Ends a running game as a loss, on either player's turn. Clients only send it after a `Snapshot`.
 - **Server to Client Messages (`ServerMessage`)**:
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.GameStart"}`: Broadcast whenever a player connects and both colors are connected.
-  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Move", "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1", "startFen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "movesUci": ["e2e4"]}`: Broadcast after a valid move, carrying the full move history.
-  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Snapshot", "startFen": "...", "movesUci": ["e2e4"], "outcome": null, "opponentConnected": true, "opponentForfeitInMs": null}` (version 2): The complete game, always the first message on a connection. `opponentConnected` is `null` unless the game is active. Version 1 connections to a game with moves receive a `Move` with the full history instead.
+  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Move", "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1", "startFen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "movesUci": ["e2e4"], "clock": {"whiteMs": 181500, "blackMs": 180000, "running": "BLACK"}}`: Broadcast after a valid move, carrying the full move history. `clock` is `null` in unlimited games.
+  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Snapshot", "startFen": "...", "movesUci": ["e2e4"], "outcome": null, "opponentConnected": true, "opponentForfeitInMs": null, "timeControl": {"initialMs": 180000, "incrementMs": 2000}, "clock": {"whiteMs": 180000, "blackMs": 180000, "running": null}}` (version 2): The complete game, always the first message on a connection. Sent again to everyone when the clock starts. `opponentConnected` is `null` unless the game is active. Version 1 connections to a game with moves receive a `Move` with the full history instead.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.GameEnded", "outcome": {"winner": "BLACK", "reason": "CHECKMATE"}}` (version 2): Broadcast when the game finishes, after the final `Move` if a move ended it. `winner` is `null` for a draw.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.PlayerPresence", "color": "BLACK", "connected": false, "forfeitInMs": 60000}` (version 2): Broadcast in an active game when the last connection of a player closes, and with `"connected": true` when the player connects again.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Error", "message": "It is not your turn"}`: Unicast reply on illegal action (also `Illegal move: ...`, `Waiting for an opponent to join` and `Game is over: ...`).
@@ -347,13 +347,14 @@ The `:shared` module provides the shared contracts, engine abstraction, and doma
 - **`xyz.daaren.cheesse.domain.chess.ChessEngineAdapter`**: Multiplatform interface and implementation (`DefaultChessEngineAdapter`) encapsulating `chess-core` operations (`applyMove`, `activePlayerColor`, `getBoardState`). `applyMove` and `getBoardState` take a `ChessGameHistory` (start FEN + UCI moves) and replay it, so draw rules that depend on earlier positions (threefold repetition) are evaluated. Moves after the game has ended are rejected with `ChessMoveResult.GameOver`. `getBoardState` also reports captured pieces, the last move and, when the side to move is in check, its king's square (used for board highlights). These come directly from `chess-core`, so promotions and custom start positions are handled there.
 - **`xyz.daaren.cheesse.domain.chess.ChessModels`**: Clean domain types (`ChessPiece`, `ChessPieceType`, `ChessSquare`, `ChessMove`, `ChessGameResult`, `ChessBoardState`, `ChessMoveResult`) isolating presentation layers from third-party engine classes.
 - **`xyz.daaren.cheesse.api.GameRequests`**:
-  - `CreateGameRequest`: Encapsulates host color preference (`WHITE`, `BLACK`, `RANDOM`).
+  - `CreateGameRequest`: Encapsulates host color preference (`WHITE`, `BLACK`, `RANDOM`) and the optional `timeControl`.
   - `JoinGameRequest`: Contains the target `token` string for joining a lobby.
 - **`xyz.daaren.cheesse.api.GameResponses`**:
   - `GameResponse`: Returns game state (`id`, `fen`, `pgn`, player IDs, and the optional `status` and `outcome`).
-  - `CreateGameResponse`: Returns credentials for lobby creator (`gameId`, `joinToken`, `playerId`, `playerToken`, `color`).
-  - `JoinGameResponse`: Returns credentials for joining player (`gameId`, `playerId`, `playerToken`, `color`).
+  - `CreateGameResponse`: Returns credentials for lobby creator (`gameId`, `joinToken`, `playerId`, `playerToken`, `color`, `timeControl`).
+  - `JoinGameResponse`: Returns credentials for joining player (`gameId`, `playerId`, `playerToken`, `color`, `timeControl`).
 - **`xyz.daaren.cheesse.api.GameOutcome`**: `GameStatus` (`WAITING`, `ACTIVE`, `FINISHED`), `GameEndReason` and `GameOutcome(winner, reason)`, where no winner means a draw. `ChessGameResult.toOutcome()` maps results on the board to it; resignation, timeout and abandonment only exist as outcomes.
+- **`xyz.daaren.cheesse.api.TimeControl`**: `TimeControl(initialMs, incrementMs)`, where a missing time control means unlimited time, and `ClockState(whiteMs, blackMs, running)`.
 - **`xyz.daaren.cheesse.api.GameMoveMessage`**:
   - `ClientMessage`: Sealed class for inbound frames (`Move(moveUci: String)`, and since protocol version 2 `Resign`).
   - `ServerMessage`: Sealed class for outbound frames (`Move(fen: String, startFen: String?, movesUci: List<String>)`, `Error(message: String)`, `GameStart`, and since protocol version 2 `Snapshot(startFen, movesUci, outcome, …)`, `GameEnded(outcome)` and `PlayerPresence(color, connected, forfeitInMs)`). `Unknown` stands in for types of newer servers.
@@ -375,6 +376,8 @@ graph TD
     subgraph Domain Layer
         GS["GameService"]
         GPS["GamePlayService"]
+        RULES["GameRules"]
+        TIME["GameTimekeeper"]
         STORE["GameStore (optimistic locking)"]
         CEC["ChessEngineConfiguration (@Bean ChessEngineAdapter)"]
         GModels["Game, PlayerSeat, AuthenticatedParticipant, PlayerActionResult"]
@@ -393,7 +396,10 @@ graph TD
     COORD --> REG
     COORD --> GS
     COORD --> GPS
-    GPS --> CEC
+    GPS --> RULES
+    RULES --> TIME
+    RULES --> CEC
+    TIME --> CEC
     GPS --> STORE
     GS --> STORE
     GS --> GR
@@ -406,9 +412,11 @@ graph TD
 - **`GameExceptionHandler`**: `@RestControllerAdvice` converting domain exceptions into standardized HTTP responses (404 Not Found, 409 Conflict, 400 Bad Request).
 - **`GameSessionWebSocketHandler`**, **`GameSessionCoordinator`**, **`GameConnectionRegistry`**: The WebSocket gateway, see 5.3.2. Authentication is delegated to `GameService` and move execution to `GamePlayService`.
 - **`GameService`**: Creates, joins and looks up games: transactional lobby creation, atomic player seat assignments and token authentication.
-- **`GamePlayService`**: Decides what a move, a resignation or an abandonment does to a game. Rejects everything in `WAITING` and `FINISHED` games.
+- **`GamePlayService`**: Everything that can happen in a running game: moves, resignation, abandonment, starting the clock and timeouts. Combines `GameRules` and `GameStore`.
+- **`GameRules`**: Decides what an action does to a game, without saving anything. Rejects everything in `WAITING` and `FINISHED` games.
+- **`GameTimekeeper`** and **`GameClock`**: `GameClock` is the pure calculation of both clocks. `GameTimekeeper` applies it to games with the injected `java.time.Clock` and decides how a timeout ends.
 - **`GameStore`**: Loads games and saves changes with optimistic locking and bounded retries.
-- **`ChessEngineConfiguration`**: Spring `@Configuration` defining a `@Bean` supplying the shared `DefaultChessEngineAdapter` to `GamePlayService`.
+- **`ChessEngineConfiguration`**: Spring `@Configuration` defining a `@Bean` supplying the shared `DefaultChessEngineAdapter` to `GameRules` and `GameTimekeeper`.
 - **`GameRepository`**: R2DBC repository executing reactive queries (`findByJoinToken`, atomic SQL queries `assignWhitePlayer` and `assignBlackPlayer`).
 
 ### 5.2.3 Whitebox `:composeApp`
@@ -474,21 +482,22 @@ graph TD
 
 ## 5.3 Level 3: Detailed Whitebox of Critical Components
 
-### 5.3.1 `GamePlayService`, `GameStore` & `ChessEngineAdapter`
+### 5.3.1 `GamePlayService`, `GameRules` & `GameStore`
 
 A move is a pure function from the current `Game` to a `GameChange` (a result for the player, plus the new state if there is one). `GameStore` handles loading, saving and concurrency:
 
 ```kotlin
 suspend fun executeMove(player: AuthenticatedParticipant, moveUci: String): PlayerActionResult =
-    gameStore.update(player.gameId) { game -> game.evaluateMove(player.color, moveUci) }
+    gameStore.update(player.gameId) { game -> rules.move(game, player.color, moveUci) }
         ?: PlayerActionResult.GameNotFound
 ```
 
-`evaluateMove` checks in this order:
+`GameRules.move` checks in this order:
 
 1. The game is `WAITING` → `WaitingForOpponent`; it already has an outcome → `GameOver`.
-2. It is the other player's turn → `NotYourTurn`.
-3. The engine replays the full history and validates the move → `IllegalMove`, or `Success` with the new FEN, PGN and history. If the move ends the game, `FINISHED` and the outcome are part of the same write.
+2. The time of the player to move is up → `GameEnded` with `TIMEOUT`, even if the timer has not fired yet.
+3. It is the other player's turn → `NotYourTurn`.
+4. The engine replays the full history and validates the move → `IllegalMove`, or `Success` with the new FEN, PGN and history. If the move ends the game, `FINISHED` and the outcome are part of the same write.
 
 Resignation and abandonment work the same way: the change finishes the game if it is `ACTIVE`, and does nothing otherwise.
 
@@ -504,6 +513,8 @@ Resignation and abandonment work the same way: the change finishes the game if i
 | `GameConnectionRegistry` | The connections of every game, in memory (see R-01). Knows which colors are connected and broadcasts to a game. |
 | `GameSessionCoordinator` | Reacts to connects, messages and disconnects, and decides who is told what. |
 | `PlayerPresenceMonitor` | Announces when a player disappears or returns, and lets players who stay away lose by abandonment. |
+| `GameClockMonitor` | Starts the clock when both players are connected for the first time, and ends the game when a clock reaches zero. |
+| `GameMessageFactory` | Builds `Move` and `Snapshot` from a game. |
 | `GameEndAnnouncer` | Broadcasts `GameEnded` and stops all timers of the game. |
 | `GameTimers` | Runs delayed actions under the lock of their game, in memory. |
 | `ConnectionHeartbeat` | Pings the client and closes the connection when it shows no sign of life. |
@@ -742,7 +753,45 @@ sequenceDiagram
 
 ---
 
-## 6.7 Scenario 7: Local Pass-and-Play Gameplay
+## 6.7 Scenario 7: Clock of a Timed Game
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant White as White (client)
+    participant Coord as GameSessionCoordinator
+    participant Clocks as GameClockMonitor
+    participant Timers as GameTimers
+    participant GPS as GamePlayService
+    participant Black as Black (client)
+
+    Black->>Coord: Connects, both players are there for the first time
+    Coord->>Clocks: start(game)
+    Clocks->>GPS: startClock(gameId) saves turn_started_at
+    Clocks->>Timers: start(CLOCK, White's remaining time)
+    Coord-->>White: Snapshot(clock.running = WHITE), GameStart
+    Coord-->>Black: Snapshot(clock.running = WHITE), GameStart
+    White->>Coord: ClientMessage.Move
+    Coord->>GPS: executeMove deducts the used time and adds the increment
+    Coord->>Clocks: watch(game)
+    Clocks->>Timers: start(CLOCK, Black's remaining time)
+    Coord-->>White: Move(clock.running = BLACK)
+    Coord-->>Black: Move(clock.running = BLACK)
+    Note over Black: Does not move in time
+    Timers->>Clocks: check(game)
+    Clocks->>GPS: timeOut(gameId)
+    GPS-->>Clocks: White wins on TIMEOUT
+    Clocks-->>White: GameEnded(outcome)
+    Clocks-->>Black: GameEnded(outcome)
+```
+
+- If the player with time left only has a king, the timeout is a draw.
+- Clocks keep running while a player is disconnected.
+- Timers are lost when the server restarts. The next connect checks the saved clock and either ends the game or starts the timer again.
+
+---
+
+## 6.8 Scenario 8: Local Pass-and-Play Gameplay
 
 For local offline gameplay, no network activity occurs:
 
@@ -861,6 +910,7 @@ sealed class ServerMessage {
         val fen: String,
         val startFen: String? = null, // optional for compatibility with older servers
         val movesUci: List<String> = emptyList(),
+        val clock: ClockState? = null,
     ) : ServerMessage()
 
     @Serializable
@@ -877,6 +927,8 @@ sealed class ServerMessage {
         val outcome: GameOutcome? = null,
         val opponentConnected: Boolean? = null,
         val opponentForfeitInMs: Long? = null,
+        val timeControl: TimeControl? = null,
+        val clock: ClockState? = null,
     ) : ServerMessage()
 
     @Serializable
@@ -929,6 +981,7 @@ graph LR
 - **One Writer per Connection**: Broadcasts, replies and timers only add to the queue of a `GameConnection`. A single coroutine drains it, so sends never overlap on a session.
 - **One Coroutine per Client Connection**: `ReconnectingGameConnection` connects, reads and waits between attempts in a single coroutine. Cancelling it closes the socket. Every `catch` around suspending calls rethrows `CancellationException`.
 - **Server Timers**: `GameTimers` runs delayed actions as coroutines in a scope that ends with the application. An action holds the lock of its game (`GameLocks`), and so does the code that cancels it, so a cancelled timer never fires. State changes still go through `GameStore`, which rejects them if the game has already ended.
+- **The Server Keeps the Time**: Only the server decides that a time is up. It measures with the injected `java.time.Clock`, so tests can calculate with fixed instants. A late move loses on time even if the timer has not fired yet.
 - **Durations, not Timestamps**: Messages carry remaining milliseconds, because the clocks of client and server may differ. Clients turn them into a deadline on a monotonic clock.
 - **Client Reactive Flows**: State is propagated reactively to the UI using `StateFlow` (for current state snapshot) and `SharedFlow` (for event streams).
 
@@ -1052,6 +1105,7 @@ ALTER TABLE games ADD COLUMN IF NOT EXISTS move_history TEXT NOT NULL DEFAULT ''
 Status and result (`status`, `winner`, `end_reason`), `created_at`, `updated_at` and `version` are added the same way (ADR-009): add nullable, backfill, then set the default and `NOT NULL`. The full script is [`schema.sql`](../../server/src/main/resources/schema.sql).
 
 - **Status**: `WAITING` (created) → `ACTIVE` (both seats taken) → `FINISHED` (with `end_reason`, and `winner` unless it is a draw). A move that ends the game stores the move and the outcome in one write.
+- **Clocks**: `time_initial_ms`, `time_increment_ms`, `white_remaining_ms`, `black_remaining_ms` and `turn_started_at` are `NULL` in unlimited games. The remaining times are those at the start of the current turn. The time used since then is calculated from `turn_started_at` and never written while a player is thinking.
 - **Optimistic Locking**: `GameEntity.version` is a Spring Data `@Version`. All changes to a running game go through `GameStore.update`, which reloads and re-evaluates when another write came first. The seat assignment queries bypass this mechanism and increment `version` themselves.
 
 - **Schema Evolution**: `schema.sql` runs on every startup (`spring.sql.init.mode: always`), so schema changes are written as idempotent `ALTER TABLE ... IF NOT EXISTS` statements below the `CREATE TABLE`. `fen` is a cached copy of the position reached by replaying `start_fen` + `move_history`.
@@ -1287,15 +1341,11 @@ This section outlines known technical risks, architectural trade-offs, and track
 
 ## 11.2 Tracked Technical Debt
 
-### 1. Game Clock & Time Constraints
-- **Current State**: Games have no time limit; players can take unlimited time to move.
-- **Remediation Plan**: Introduce a game time control parameter (e.g., 3+2 Blitz, 10+0 Rapid) at lobby creation. Track remaining player clock time server-side and deduct duration between move timestamps.
-
-### 2. Draw Offer Protocol
+### 1. Draw Offer Protocol
 - **Current State**: Players can resign, but they cannot agree on a draw.
 - **Remediation Plan**: Add `ClientMessage.OfferDraw` / `AcceptDraw` variants to the shared message protocol.
 
-### 3. Shareable Direct Links
+### 2. Shareable Direct Links
 - **Current State**: Opponents must manually copy and paste the join token into a text field.
 - **Remediation Plan**: Support deep linking (e.g., `https://cheesse.app/join/{token}`) so opponents can join instantly with one click.
 # 12. Glossary

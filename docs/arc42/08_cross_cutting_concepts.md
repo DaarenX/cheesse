@@ -30,6 +30,7 @@ sealed class ServerMessage {
         val fen: String,
         val startFen: String? = null, // optional for compatibility with older servers
         val movesUci: List<String> = emptyList(),
+        val clock: ClockState? = null,
     ) : ServerMessage()
 
     @Serializable
@@ -46,6 +47,8 @@ sealed class ServerMessage {
         val outcome: GameOutcome? = null,
         val opponentConnected: Boolean? = null,
         val opponentForfeitInMs: Long? = null,
+        val timeControl: TimeControl? = null,
+        val clock: ClockState? = null,
     ) : ServerMessage()
 
     @Serializable
@@ -98,6 +101,7 @@ graph LR
 - **One Writer per Connection**: Broadcasts, replies and timers only add to the queue of a `GameConnection`. A single coroutine drains it, so sends never overlap on a session.
 - **One Coroutine per Client Connection**: `ReconnectingGameConnection` connects, reads and waits between attempts in a single coroutine. Cancelling it closes the socket. Every `catch` around suspending calls rethrows `CancellationException`.
 - **Server Timers**: `GameTimers` runs delayed actions as coroutines in a scope that ends with the application. An action holds the lock of its game (`GameLocks`), and so does the code that cancels it, so a cancelled timer never fires. State changes still go through `GameStore`, which rejects them if the game has already ended.
+- **The Server Keeps the Time**: Only the server decides that a time is up. It measures with the injected `java.time.Clock`, so tests can calculate with fixed instants. A late move loses on time even if the timer has not fired yet.
 - **Durations, not Timestamps**: Messages carry remaining milliseconds, because the clocks of client and server may differ. Clients turn them into a deadline on a monotonic clock.
 - **Client Reactive Flows**: State is propagated reactively to the UI using `StateFlow` (for current state snapshot) and `SharedFlow` (for event streams).
 
@@ -221,6 +225,7 @@ ALTER TABLE games ADD COLUMN IF NOT EXISTS move_history TEXT NOT NULL DEFAULT ''
 Status and result (`status`, `winner`, `end_reason`), `created_at`, `updated_at` and `version` are added the same way (ADR-009): add nullable, backfill, then set the default and `NOT NULL`. The full script is [`schema.sql`](../../server/src/main/resources/schema.sql).
 
 - **Status**: `WAITING` (created) → `ACTIVE` (both seats taken) → `FINISHED` (with `end_reason`, and `winner` unless it is a draw). A move that ends the game stores the move and the outcome in one write.
+- **Clocks**: `time_initial_ms`, `time_increment_ms`, `white_remaining_ms`, `black_remaining_ms` and `turn_started_at` are `NULL` in unlimited games. The remaining times are those at the start of the current turn. The time used since then is calculated from `turn_started_at` and never written while a player is thinking.
 - **Optimistic Locking**: `GameEntity.version` is a Spring Data `@Version`. All changes to a running game go through `GameStore.update`, which reloads and re-evaluates when another write came first. The seat assignment queries bypass this mechanism and increment `version` themselves.
 
 - **Schema Evolution**: `schema.sql` runs on every startup (`spring.sql.init.mode: always`), so schema changes are written as idempotent `ALTER TABLE ... IF NOT EXISTS` statements below the `CREATE TABLE`. `fen` is a cached copy of the position reached by replaying `start_fen` + `move_history`.

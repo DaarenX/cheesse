@@ -21,14 +21,14 @@ class GameConnectionRegistry {
     fun isConnected(
         gameId: Long,
         color: PlayerColor,
-    ): Boolean = connections(gameId).any { it.participant.color == color }
+    ): Boolean = of(gameId).any { it.participant.color == color }
 
     fun areBothPlayersConnected(gameId: Long): Boolean = PlayerColor.entries.all { isConnected(gameId, it) }
 
     fun broadcast(
         gameId: Long,
         message: ServerMessage,
-    ) = connections(gameId).forEach { it.send(message) }
+    ) = of(gameId).forEach { it.send(message) }
 
-    private fun connections(gameId: Long): Set<GameConnection> = connectionsByGameId[gameId].orEmpty()
+    fun of(gameId: Long): Set<GameConnection> = connectionsByGameId[gameId].orEmpty()
 }

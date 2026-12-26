@@ -8,6 +8,7 @@ import java.sql.ResultSet
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 class SchemaMigrationTest : ServerIntegrationTest() {
     @Autowired
@@ -40,6 +41,7 @@ class SchemaMigrationTest : ServerIntegrationTest() {
                     assertNotNull(row.getTimestamp("created_at"))
                     assertNotNull(row.getTimestamp("updated_at"))
                     assertEquals(0L, row.getObject("version"))
+                    assertNull(row.getObject("time_initial_ms"))
                     assertEquals(row.getString("fen"), row.getString("start_fen"))
                     row.getString("status")
                 }

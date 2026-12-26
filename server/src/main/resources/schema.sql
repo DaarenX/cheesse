@@ -42,3 +42,10 @@ ALTER TABLE games ADD COLUMN IF NOT EXISTS version BIGINT;
 UPDATE games SET version = 0 WHERE version IS NULL;
 ALTER TABLE games ALTER COLUMN version SET DEFAULT 0;
 ALTER TABLE games ALTER COLUMN version SET NOT NULL;
+
+-- Clocks of timed games. All of them are NULL if the time is unlimited, and turn_started_at while no clock is running.
+ALTER TABLE games ADD COLUMN IF NOT EXISTS time_initial_ms BIGINT;
+ALTER TABLE games ADD COLUMN IF NOT EXISTS time_increment_ms BIGINT;
+ALTER TABLE games ADD COLUMN IF NOT EXISTS white_remaining_ms BIGINT;
+ALTER TABLE games ADD COLUMN IF NOT EXISTS black_remaining_ms BIGINT;
+ALTER TABLE games ADD COLUMN IF NOT EXISTS turn_started_at TIMESTAMPTZ;

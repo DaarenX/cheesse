@@ -7,19 +7,19 @@
 
 ## Requirements
 API:
-- [ ] Add `@Serializable data class TimeControl(val initialMs: Long, val incrementMs: Long)` to `shared`
-- [ ] Add optional `timeControl: TimeControl? = null` to `CreateGameRequest`, `CreateGameResponse`, `JoinGameResponse` and `Snapshot`. `null` means unlimited, so existing clients keep working.
-- [ ] Return 400 unless the initial time is 1 to 180 minutes and the increment 0 to 60 seconds
-- [ ] Add `ClockState(whiteMs, blackMs, running: PlayerColor?)` as an optional field on `Move` and `Snapshot`
+- [x] Add `@Serializable data class TimeControl(val initialMs: Long, val incrementMs: Long)` to `shared`
+- [x] Add optional `timeControl: TimeControl? = null` to `CreateGameRequest`, `CreateGameResponse`, `JoinGameResponse` and `Snapshot`. `null` means unlimited, so existing clients keep working.
+- [x] Return 400 unless the initial time is 1 to 180 minutes and the increment 0 to 60 seconds
+- [x] Add `ClockState(whiteMs, blackMs, running: PlayerColor?)` as an optional field on `Move` and `Snapshot`
 
 Behaviour:
-- [ ] White's clock starts when both players are connected for the first time
-- [ ] Each accepted move deducts the elapsed time from the mover, adds the increment and starts the opponent's clock
-- [ ] When a clock reaches zero, the server ends the game without waiting for a message: `TIMEOUT`, the opponent wins, `GameEnded` is broadcast
-- [ ] If the opponent has only a king left, a timeout is a draw (`winner = null`, reason `TIMEOUT`)
-- [ ] A move that arrives after the flag has fallen counts as a timeout, even if the timer has not fired yet
-- [ ] Clocks keep running while a player is disconnected
-- [ ] After a server restart, a game whose time ran out in the meantime ends on the next connect or move
+- [x] White's clock starts when both players are connected for the first time
+- [x] Each accepted move deducts the elapsed time from the mover, adds the increment and starts the opponent's clock
+- [x] When a clock reaches zero, the server ends the game without waiting for a message: `TIMEOUT`, the opponent wins, `GameEnded` is broadcast
+- [x] If the opponent has only a king left, a timeout is a draw (`winner = null`, reason `TIMEOUT`)
+- [x] A move that arrives after the flag has fallen counts as a timeout, even if the timer has not fired yet
+- [x] Clocks keep running while a player is disconnected
+- [x] After a server restart, a game whose time ran out in the meantime ends on the next connect or move
 
 ## Implementation notes
 - Persist the time control, both remaining times and `turn_started_at`. Compute elapsed time from these instead of ticking in the database.

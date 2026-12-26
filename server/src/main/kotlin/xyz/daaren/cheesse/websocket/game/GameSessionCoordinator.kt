@@ -3,7 +3,6 @@ package xyz.daaren.cheesse.websocket.game
 import org.springframework.stereotype.Component
 import org.springframework.web.reactive.socket.CloseStatus
 import xyz.daaren.cheesse.api.ClientMessage
-import xyz.daaren.cheesse.api.GameStatus
 import xyz.daaren.cheesse.api.ServerMessage
 import xyz.daaren.cheesse.domain.game.Game
 import xyz.daaren.cheesse.domain.game.GamePlayService
@@ -17,18 +16,22 @@ class GameSessionCoordinator(
     private val gamePlayService: GamePlayService,
     private val connections: GameConnectionRegistry,
     private val presence: PlayerPresenceMonitor,
+    private val clocks: GameClockMonitor,
     private val announcer: GameEndAnnouncer,
+    private val messages: GameMessageFactory,
     private val locks: GameLocks,
 ) {
     suspend fun connected(connection: GameConnection) =
         locks.withLock(connection.gameId) {
-            val game = gameService.getGame(connection.gameId)
+            val game = clocks.check(gameService.getGame(connection.gameId))
             presence.playerConnects(game, connection.participant.color)
             connections.add(connection)
-            connection.sendCurrentState(game)
-            if (connections.areBothPlayersConnected(game.id)) {
-                connections.broadcast(game.id, ServerMessage.GameStart)
-            }
+            val isComplete = connections.areBothPlayersConnected(game.id)
+            val started = if (isComplete) clocks.start(game) else null
+            // A clock that has just started is news for everyone, otherwise only the new connection needs the state.
+            val receivers = if (started == null) setOf(connection) else connections.of(game.id)
+            receivers.forEach { it.sendCurrentState(started ?: game) }
+            if (isComplete) connections.broadcast(game.id, ServerMessage.GameStart)
         }
 
     suspend fun received(
@@ -51,21 +54,10 @@ class GameSessionCoordinator(
 
     private fun GameConnection.sendCurrentState(game: Game) {
         if (protocolVersion >= 2) {
-            send(snapshotOf(game))
+            send(messages.snapshot(game, participant.color))
         } else if (game.history.movesUci.isNotEmpty()) {
-            send(game.toMoveMessage())
+            send(messages.move(game))
         }
-    }
-
-    private fun GameConnection.snapshotOf(game: Game): ServerMessage.Snapshot {
-        val opponent = participant.color.opposite()
-        return ServerMessage.Snapshot(
-            startFen = game.history.startFen,
-            movesUci = game.history.movesUci,
-            outcome = game.outcome,
-            opponentConnected = connections.isConnected(game.id, opponent).takeIf { game.status == GameStatus.ACTIVE },
-            opponentForfeitInMs = presence.timeUntilForfeit(game.id, opponent)?.inWholeMilliseconds,
-        )
     }
 
     private fun GameConnection.handleResult(result: PlayerActionResult) =
@@ -85,9 +77,8 @@ class GameSessionCoordinator(
     private fun GameConnection.reject(reason: String) = send(ServerMessage.Error(reason))
 
     private fun announceMove(game: Game) {
-        connections.broadcast(game.id, game.toMoveMessage())
+        clocks.watch(game)
+        connections.broadcast(game.id, messages.move(game))
         game.outcome?.let { announcer.gameEnded(game.id, it) }
     }
 }
-
-private fun Game.toMoveMessage() = ServerMessage.Move(fen = fen, startFen = history.startFen, movesUci = history.movesUci)

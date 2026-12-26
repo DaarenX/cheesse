@@ -5,9 +5,11 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import xyz.daaren.cheesse.api.GameColorPreference
 import xyz.daaren.cheesse.api.PlayerColor
+import xyz.daaren.cheesse.api.TimeControl
 import xyz.daaren.cheesse.persistence.game.GameEntity
 import xyz.daaren.cheesse.persistence.game.GameRepository
 import xyz.daaren.cheesse.persistence.game.toDomainModel
+import xyz.daaren.cheesse.persistence.game.withClock
 import java.security.SecureRandom
 import java.time.Clock
 import java.util.UUID
@@ -25,10 +27,14 @@ class GameService(
     suspend fun getGame(id: Long): Game = gameStore.find(id) ?: throw GameNotFoundException(id)
 
     @Transactional
-    suspend fun createGame(colorPreference: GameColorPreference = GameColorPreference.WHITE): CreatedGame {
+    suspend fun createGame(
+        colorPreference: GameColorPreference = GameColorPreference.WHITE,
+        timeControl: TimeControl? = null,
+    ): CreatedGame {
+        val clock = timeControl?.requireValid()?.let { GameClock(it) }
         val color = resolveColor(colorPreference)
         val seat = newSeat()
-        val game = gameRepository.save(newGame(color, seat))
+        val game = gameRepository.save(newGame(color, seat).withClock(clock))
         val gameId = game.id ?: error("Saved game has no id")
         logger.info("game created id: {} joinToken: {}", gameId, game.joinToken)
 
@@ -38,6 +44,7 @@ class GameService(
             playerId = seat.playerId,
             playerToken = seat.playerToken,
             color = color,
+            timeControl = timeControl,
         )
     }
 
@@ -53,7 +60,7 @@ class GameService(
             throw GameFullException(game.id)
         }
 
-        return JoinedGame(gameId = game.id, playerId = seat.playerId, playerToken = seat.playerToken, color = color)
+        return JoinedGame(game.id, seat.playerId, seat.playerToken, color, game.clock?.control)
     }
 
     suspend fun authenticateParticipant(

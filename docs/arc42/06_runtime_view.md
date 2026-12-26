@@ -228,7 +228,45 @@ sequenceDiagram
 
 ---
 
-## 6.7 Scenario 7: Local Pass-and-Play Gameplay
+## 6.7 Scenario 7: Clock of a Timed Game
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant White as White (client)
+    participant Coord as GameSessionCoordinator
+    participant Clocks as GameClockMonitor
+    participant Timers as GameTimers
+    participant GPS as GamePlayService
+    participant Black as Black (client)
+
+    Black->>Coord: Connects, both players are there for the first time
+    Coord->>Clocks: start(game)
+    Clocks->>GPS: startClock(gameId) saves turn_started_at
+    Clocks->>Timers: start(CLOCK, White's remaining time)
+    Coord-->>White: Snapshot(clock.running = WHITE), GameStart
+    Coord-->>Black: Snapshot(clock.running = WHITE), GameStart
+    White->>Coord: ClientMessage.Move
+    Coord->>GPS: executeMove deducts the used time and adds the increment
+    Coord->>Clocks: watch(game)
+    Clocks->>Timers: start(CLOCK, Black's remaining time)
+    Coord-->>White: Move(clock.running = BLACK)
+    Coord-->>Black: Move(clock.running = BLACK)
+    Note over Black: Does not move in time
+    Timers->>Clocks: check(game)
+    Clocks->>GPS: timeOut(gameId)
+    GPS-->>Clocks: White wins on TIMEOUT
+    Clocks-->>White: GameEnded(outcome)
+    Clocks-->>Black: GameEnded(outcome)
+```
+
+- If the player with time left only has a king, the timeout is a draw.
+- Clocks keep running while a player is disconnected.
+- Timers are lost when the server restarts. The next connect checks the saved clock and either ends the game or starts the timer again.
+
+---
+
+## 6.8 Scenario 8: Local Pass-and-Play Gameplay
 
 For local offline gameplay, no network activity occurs:
 

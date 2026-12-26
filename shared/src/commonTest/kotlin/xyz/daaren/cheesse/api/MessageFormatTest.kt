@@ -25,6 +25,15 @@ class MessageFormatTest {
     }
 
     @Test
+    fun `a move in a timed game carries the clock`() {
+        assertFormat(
+            """{"type":"xyz.daaren.cheesse.api.ServerMessage.Move","fen":"fen",""" +
+                """"clock":{"whiteMs":1000,"blackMs":2000,"running":"BLACK"}}""",
+            ServerMessage.Move("fen", clock = ClockState(whiteMs = 1000, blackMs = 2000, running = PlayerColor.BLACK)),
+        )
+    }
+
+    @Test
     fun `server error keeps its format`() {
         assertFormat("""{"type":"xyz.daaren.cheesse.api.ServerMessage.Error","message":"no"}""", ServerMessage.Error("no"))
     }

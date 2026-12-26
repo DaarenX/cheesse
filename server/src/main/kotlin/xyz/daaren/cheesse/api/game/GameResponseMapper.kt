@@ -25,6 +25,7 @@ internal fun CreatedGame.toResponse(): CreateGameResponse =
         playerId = playerId,
         playerToken = playerToken.toString(),
         color = color,
+        timeControl = timeControl,
     )
 
 internal fun JoinedGame.toResponse(): JoinGameResponse =
@@ -33,4 +34,5 @@ internal fun JoinedGame.toResponse(): JoinGameResponse =
         playerId = playerId,
         playerToken = playerToken.toString(),
         color = color,
+        timeControl = timeControl,
     )

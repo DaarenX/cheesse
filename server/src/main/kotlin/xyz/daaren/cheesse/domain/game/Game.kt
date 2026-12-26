@@ -16,6 +16,8 @@ data class Game(
     val blackSeat: PlayerSeat?,
     val status: GameStatus,
     val outcome: GameOutcome?,
+    /** Null if the time is unlimited. */
+    val clock: GameClock? = null,
 ) {
     fun seat(color: PlayerColor): PlayerSeat? = if (color == PlayerColor.WHITE) whiteSeat else blackSeat
 

@@ -25,6 +25,11 @@ data class GameEntity(
     val status: GameStatus = GameStatus.WAITING,
     val winner: PlayerColor? = null,
     val endReason: GameEndReason? = null,
+    val timeInitialMs: Long? = null,
+    val timeIncrementMs: Long? = null,
+    val whiteRemainingMs: Long? = null,
+    val blackRemainingMs: Long? = null,
+    val turnStartedAt: Instant? = null,
     val createdAt: Instant = Instant.now(),
     val updatedAt: Instant = createdAt,
     // Nullable on purpose: Spring Data takes a non-null 0 for "new" and would insert instead of update.

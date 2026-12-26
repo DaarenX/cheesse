@@ -27,6 +27,7 @@ data class GameTimer(
     enum class Purpose {
         WHITE_FORFEIT,
         BLACK_FORFEIT,
+        CLOCK,
     }
 }
 

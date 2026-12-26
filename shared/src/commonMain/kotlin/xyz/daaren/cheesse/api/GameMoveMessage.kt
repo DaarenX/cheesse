@@ -24,12 +24,14 @@ sealed class ServerMessage {
     /**
      * [startFen] and [movesUci] carry the full game history so clients can detect repetition draws.
      * Both are optional so clients stay compatible with servers that only send [fen].
+     * [clock] is only set in timed games.
      */
     @Serializable
     data class Move(
         val fen: String,
         val startFen: String? = null,
         val movesUci: List<String> = emptyList(),
+        val clock: ClockState? = null,
     ) : ServerMessage()
 
     @Serializable
@@ -43,6 +45,7 @@ sealed class ServerMessage {
     /**
      * Protocol version 2. The complete game, sent first to every connecting player.
      * [opponentConnected] is only set while the game is active, and [opponentForfeitInMs] while the opponent is about to lose.
+     * [timeControl] and [clock] are only set in timed games.
      */
     @Serializable
     data class Snapshot(
@@ -51,6 +54,8 @@ sealed class ServerMessage {
         val outcome: GameOutcome? = null,
         val opponentConnected: Boolean? = null,
         val opponentForfeitInMs: Long? = null,
+        val timeControl: TimeControl? = null,
+        val clock: ClockState? = null,
     ) : ServerMessage()
 
     /**

@@ -2,6 +2,7 @@ package xyz.daaren.cheesse.domain.game
 
 import xyz.daaren.cheesse.api.GameOutcome
 import xyz.daaren.cheesse.api.PlayerColor
+import xyz.daaren.cheesse.api.TimeControl
 import java.util.UUID
 
 data class CreatedGame(
@@ -10,6 +11,7 @@ data class CreatedGame(
     val playerId: Long,
     val playerToken: UUID,
     val color: PlayerColor,
+    val timeControl: TimeControl?,
 )
 
 data class JoinedGame(
@@ -17,6 +19,7 @@ data class JoinedGame(
     val playerId: Long,
     val playerToken: UUID,
     val color: PlayerColor,
+    val timeControl: TimeControl?,
 )
 
 data class AuthenticatedParticipant(

@@ -20,6 +20,7 @@ data class CreateGameResponse(
     val playerId: Long,
     val playerToken: String,
     val color: PlayerColor,
+    val timeControl: TimeControl? = null,
 )
 
 @Serializable
@@ -28,6 +29,7 @@ data class JoinGameResponse(
     val playerId: Long,
     val playerToken: String,
     val color: PlayerColor,
+    val timeControl: TimeControl? = null,
 )
 
 @Serializable
