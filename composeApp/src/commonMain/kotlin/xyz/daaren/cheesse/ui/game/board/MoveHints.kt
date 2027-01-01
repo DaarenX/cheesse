@@ -14,7 +14,7 @@ import xyz.daaren.cheesse.api.PlayerColor
 import xyz.daaren.cheesse.domain.chess.ChessMove
 import xyz.daaren.cheesse.ui.theme.CheesseTheme
 
-/** Dots for quiet moves and rings for captures; they pop in when a piece is picked up. */
+/** Dots for quiet moves and rings for captures; they pop in when a piece is picked up or clicked. */
 @Composable
 fun MoveHints(
     moves: List<ChessMove>,

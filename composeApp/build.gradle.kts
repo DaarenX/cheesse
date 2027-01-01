@@ -13,10 +13,19 @@ plugins {
 kotlin {
     android {
         namespace = "xyz.daaren.cheesse.composeApp"
-        compileSdk =
-            libs.versions.android.compileSdk
-                .get()
-                .toInt()
+        compileSdk {
+            version =
+                release(
+                    libs.versions.android.compileSdk
+                        .get()
+                        .toInt(),
+                ) {
+                    minorApiLevel =
+                        libs.versions.android.compileSdkMinor
+                            .get()
+                            .toInt()
+                }
+        }
 
         compilerOptions {
             jvmTarget.set(JvmTarget.JVM_21)
@@ -73,16 +82,20 @@ kotlin {
             implementation(libs.ktor.client.websockets)
             implementation(libs.ktor.client.content.negotiation)
             implementation(libs.ktor.serialization.kotlinx.json)
+            implementation(libs.androidx.datastore.preferences)
+            implementation(libs.androidx.datastore.okio)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
             implementation(libs.jvm.kotlinx.coroutines.test)
         }
         jvmMain.dependencies {
-            implementation(compose.desktop.currentOs)
             implementation(libs.kotlinx.coroutinesSwing)
             implementation(libs.ktor.client.cio)
             implementation(libs.logback)
+        }
+        jvmTest.dependencies {
+            implementation(libs.compose.ui.test)
         }
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)
@@ -99,9 +112,21 @@ compose.desktop {
     application {
         mainClass = "xyz.daaren.cheesse.MainKt"
 
+        buildTypes.release.proguard {
+            configurationFiles.from("proguard-rules.pro")
+            // The project is open source, and stack traces should stay readable.
+            obfuscate = false
+        }
+
         nativeDistributions {
             macOS {
                 iconFile.set(file("src/jvmMain/resources/cheesse-icon.icns"))
+            }
+            windows {
+                iconFile.set(file("src/jvmMain/resources/cheesse-icon.ico"))
+            }
+            linux {
+                iconFile.set(file("src/jvmMain/resources/cheesse-icon.png"))
             }
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "xyz.daaren.cheesse"

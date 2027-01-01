@@ -18,6 +18,8 @@ class GameSessionCoordinator(
     private val presence: PlayerPresenceMonitor,
     private val clocks: GameClockMonitor,
     private val announcer: GameEndAnnouncer,
+    private val takebacks: TakebackRequests,
+    private val negotiator: TakebackNegotiator,
     private val messages: GameMessageFactory,
     private val locks: GameLocks,
 ) {
@@ -31,6 +33,7 @@ class GameSessionCoordinator(
             // A clock that has just started is news for everyone, otherwise only the new connection needs the state.
             val receivers = if (started == null) setOf(connection) else connections.of(game.id)
             receivers.forEach { it.sendCurrentState(started ?: game) }
+            takebacks.requesterOf(game.id)?.let { connection.send(ServerMessage.TakebackRequested(it)) }
             if (isComplete) connections.broadcast(game.id, ServerMessage.GameStart)
         }
 
@@ -42,13 +45,17 @@ class GameSessionCoordinator(
             when (message) {
                 is ClientMessage.Move -> gamePlayService.executeMove(connection.participant, message.moveUci)
                 ClientMessage.Resign -> gamePlayService.resign(connection.participant)
+                ClientMessage.RequestTakeback -> negotiator.request(connection)
+                is ClientMessage.RespondTakeback -> negotiator.respond(connection, message.accept)
             }
-        connection.handleResult(result)
+        result?.let { connection.handleResult(it) }
     }
 
     suspend fun disconnected(connection: GameConnection) =
         locks.withLock(connection.gameId) {
             connections.remove(connection)
+            val isGone = !connections.isConnected(connection.gameId, connection.participant.color)
+            if (isGone) takebacks.close(connection.gameId, accepted = false)
             presence.playerDisconnected(gameService.getGame(connection.gameId), connection.participant.color)
         }
 
@@ -62,11 +69,12 @@ class GameSessionCoordinator(
 
     private fun GameConnection.handleResult(result: PlayerActionResult) =
         when (result) {
-            is PlayerActionResult.Success -> announceMove(result.game)
+            is PlayerActionResult.Success -> announcePosition(result.game)
             is PlayerActionResult.GameEnded -> announcer.gameEnded(gameId, result.outcome)
             is PlayerActionResult.GameOver -> reject("Game is over: ${result.outcome.reason}")
             PlayerActionResult.WaitingForOpponent -> reject("Waiting for an opponent to join")
             PlayerActionResult.NotYourTurn -> reject("It is not your turn")
+            PlayerActionResult.NothingToTakeBack -> reject("You have no move to take back")
             is PlayerActionResult.IllegalMove -> reject("Illegal move: ${result.moveUci}")
             PlayerActionResult.GameNotFound -> {
                 reject("Game $gameId does not exist")
@@ -76,7 +84,9 @@ class GameSessionCoordinator(
 
     private fun GameConnection.reject(reason: String) = send(ServerMessage.Error(reason))
 
-    private fun announceMove(game: Game) {
+    /** After a move or a takeback. An open takeback request referred to the previous position. */
+    private fun announcePosition(game: Game) {
+        takebacks.close(game.id, accepted = false)
         clocks.watch(game)
         connections.broadcast(game.id, messages.move(game))
         game.outcome?.let { announcer.gameEnded(game.id, it) }

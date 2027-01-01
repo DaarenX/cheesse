@@ -37,10 +37,11 @@ data class GameSessionState(
     val isStarted: Boolean = true,
     val connection: ConnectionState = ConnectionState.Connected,
     val opponent: OpponentPresence = OpponentPresence(),
-    /** Whether this is an online game on a server that knows how to resign. */
-    val supportsResigning: Boolean = false,
+    /** Whether this is an online game on a server that knows how to resign and to take back moves. */
+    val supportsRequests: Boolean = false,
     /** Null if the time is unlimited. */
     val clock: ClockReading? = null,
+    val takeback: TakebackStatus = TakebackStatus.NONE,
 )
 
 /** A disconnected opponent loses at [forfeitAt], unless that is null. */
@@ -49,10 +50,16 @@ data class OpponentPresence(
     val forfeitAt: TimeMark? = null,
 )
 
+/** A session in which the last move can be taken back without asking anyone. */
+interface UndoableSession : GameSession {
+    /** Removes the last half-move. Does nothing at the start position. */
+    fun undo()
+}
+
 class OfflineGameSession(
     private val chessEngineAdapter: ChessEngineAdapter = DefaultChessEngineAdapter(),
     initialHistory: ChessGameHistory = ChessGameHistory(),
-) : GameSession {
+) : UndoableSession {
     private val _state = MutableStateFlow(GameSessionState(initialHistory))
     override val state = _state.asStateFlow()
 
@@ -66,6 +73,8 @@ class OfflineGameSession(
             _state.update { it.copy(history = result.history) }
         }
     }
+
+    override fun undo() = _state.update { it.copy(history = it.history.withoutLastMove()) }
 
     override fun close() = Unit
 }

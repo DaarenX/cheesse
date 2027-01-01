@@ -23,8 +23,8 @@ graph TD
     PlayerA -->|1. Creates Lobby via REST| CheesseClient
     CheesseClient -->|2. Requests Game Creation| CheesseServer
     CheesseServer -->|3. Issues joinToken & playerToken| CheesseClient
-    PlayerA -.->|4. Shares joinToken out-of-band| PlayerB
-    PlayerB -->|5. Joins Game with joinToken| CheesseClient
+    PlayerA -.->|4. Shares lobby link or joinToken out-of-band| PlayerB
+    PlayerB -->|5. Opens link or enters joinToken| CheesseClient
     CheesseClient -->|6. Requests Join| CheesseServer
     CheesseServer -->|7. Issues playerToken & Assigns Color| CheesseClient
     PlayerA <-->|8. Real-time UCI Moves via WebSocket| CheesseServer
@@ -36,7 +36,7 @@ graph TD
 | Actor / External System | Description | Interaction Form |
 |---|---|---|
 | **Host Player** | The creator of a multiplayer game lobby. Selects color preference, receives a join token, and waits for an opponent. | Interacts via Cheesse Compose UI on their device. |
-| **Guest Player** | The opponent who enters a shared join token to participate in a created match. | Interacts via Cheesse Compose UI on their device. |
+| **Guest Player** | The opponent who opens a shared lobby link, or enters the link or join token, to participate in a created match. | Interacts via Cheesse Compose UI on their device. |
 | **Local Players** | Two individuals sharing a single physical device in pass-and-play mode. | Interacts via Cheesse Compose UI offline. |
 | **Out-of-Band Messenger** | External channels (chat apps, email, QR codes) used by the host to transmit the alphanumeric join token to the guest. | Manual user copy-paste or link sharing. |
 
@@ -86,15 +86,31 @@ graph LR
 - **Client to Server Messages (`ClientMessage`)**:
   - `{"type": "xyz.daaren.cheesse.api.ClientMessage.Move", "moveUci": "e2e4"}`
   - `{"type": "xyz.daaren.cheesse.api.ClientMessage.Resign"}` (version 2): Ends a running game as a loss, on either player's turn. Clients only send it after a `Snapshot`.
+  - `{"type": "xyz.daaren.cheesse.api.ClientMessage.RequestTakeback"}` (version 2): Asks the opponent to take back the sender's last move. Clients only send it after a `Snapshot`.
+  - `{"type": "xyz.daaren.cheesse.api.ClientMessage.RespondTakeback", "accept": true}` (version 2): Answers the open request of the opponent.
 - **Server to Client Messages (`ServerMessage`)**:
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.GameStart"}`: Broadcast whenever a player connects and both colors are connected.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Move", "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1", "startFen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "movesUci": ["e2e4"], "clock": {"whiteMs": 181500, "blackMs": 180000, "running": "BLACK"}}`: Broadcast after a valid move, carrying the full move history. `clock` is `null` in unlimited games.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Snapshot", "startFen": "...", "movesUci": ["e2e4"], "outcome": null, "opponentConnected": true, "opponentForfeitInMs": null, "timeControl": {"initialMs": 180000, "incrementMs": 2000}, "clock": {"whiteMs": 180000, "blackMs": 180000, "running": null}}` (version 2): The complete game, always the first message on a connection. Sent again to everyone when the clock starts. `opponentConnected` is `null` unless the game is active. Version 1 connections to a game with moves receive a `Move` with the full history instead.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.GameEnded", "outcome": {"winner": "BLACK", "reason": "CHECKMATE"}}` (version 2): Broadcast when the game finishes, after the final `Move` if a move ended it. `winner` is `null` for a draw.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.PlayerPresence", "color": "BLACK", "connected": false, "forfeitInMs": 60000}` (version 2): Broadcast in an active game when the last connection of a player closes, and with `"connected": true` when the player connects again.
+  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.TakebackRequested", "by": "WHITE"}` (version 2): Broadcast when a player asks for a takeback, and sent to players who connect while the request is open.
+  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.TakebackResolved", "accepted": true}` (version 2): Broadcast when the request is answered, or cancelled by a move, a disconnect or the end of the game. After `"accepted": true`, a `Move` with the shortened history follows.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Error", "message": "It is not your turn"}`: Unicast reply on illegal action (also `Illegal move: ...`, `Waiting for an opponent to join` and `Game is over: ...`).
 
-#### 3. Database Interface (R2DBC, Port 5432)
+#### 3. Lobby Links
+
+```
+https://cheesse.daaren.xyz/join#token=<uuid>&server=<url-encoded server URL>
+```
+
+- The data is in the fragment, which browsers do not send, so the host of the web client never sees the token.
+- The scheme is that of the server, because browsers block insecure requests from a secure page.
+- `join.html` forwards to the web client and keeps the fragment. The client removes it from the address after reading it.
+- With the Android app installed, the link opens the app instead (intent filter for `/join` in the manifest). Android only does that without asking once the domain is verified, see 7.4.
+- A link can name any server. Unless it is the configured one, the client asks before it contacts it.
+
+#### 4. Database Interface (R2DBC, Port 5432)
 
 - **Protocol**: Reactive Relational Database Connectivity (R2DBC) over TCP.
 - **Data Store**: PostgreSQL running default schema `cheesse`. Non-blocking queries via Spring Data R2DBC repositories.

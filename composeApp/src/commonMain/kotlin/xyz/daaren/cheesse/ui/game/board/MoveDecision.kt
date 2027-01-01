@@ -3,29 +3,29 @@ package xyz.daaren.cheesse.ui.game.board
 import xyz.daaren.cheesse.domain.chess.ChessMove
 import xyz.daaren.cheesse.domain.chess.ChessSquare
 
-/** What dropping a dragged piece on a square means. */
-sealed interface DropDecision {
+/** What moving a piece from one square to another means, no matter whether it is dragged or clicked. */
+sealed interface MoveDecision {
     data class Play(
         val uci: String,
-    ) : DropDecision
+    ) : MoveDecision
 
     /** Several legal moves share the target, so the player still has to pick a promotion piece. */
     data class Promote(
         val baseUci: String,
-    ) : DropDecision
+    ) : MoveDecision
 
-    data object Illegal : DropDecision
+    data object Illegal : MoveDecision
 }
 
-fun resolveDrop(
+fun resolveMove(
     legalMoves: List<ChessMove>,
     from: ChessSquare,
     to: ChessSquare,
-): DropDecision {
+): MoveDecision {
     val candidates = legalMoves.filter { it.from == from && it.to == to }
     return when {
-        candidates.size > 1 -> DropDecision.Promote(from.name + to.name)
-        candidates.size == 1 -> DropDecision.Play(candidates.single().uci)
-        else -> DropDecision.Illegal
+        candidates.size > 1 -> MoveDecision.Promote(from.name + to.name)
+        candidates.size == 1 -> MoveDecision.Play(candidates.single().uci)
+        else -> MoveDecision.Illegal
     }
 }

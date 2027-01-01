@@ -7,17 +7,17 @@
 
 ## Requirements
 Move list:
-- [ ] Show all moves in standard notation (SAN), numbered in pairs, for local and online games
-- [ ] Landscape: in the side panel between the two player bars. Portrait: a single horizontally scrolling row that does not shrink the board noticeably.
-- [ ] The list follows the newest move, and the displayed move is highlighted
+- [x] Show all moves in standard notation (SAN), numbered in pairs, for local and online games
+- [x] Landscape: in the side panel between the two player bars. Portrait: a single horizontally scrolling row that does not shrink the board noticeably.
+- [x] The list follows the newest move, and the displayed move is highlighted
 
 Browsing:
-- [ ] Clicking a move shows the position after it, with last-move highlight, check highlight and captured pieces for that position
-- [ ] Buttons for first, previous, next and latest. On desktop and web, also the left and right arrow keys.
-- [ ] No moves can be made while a past position is shown
-- [ ] If a new move arrives while browsing, the view stays where it is and "latest" is visibly marked
-- [ ] The game-over dialog does not reappear while browsing
-- [ ] Browsing also works after the game has ended
+- [x] Clicking a move shows the position after it, with last-move highlight, check highlight and captured pieces for that position
+- [x] Buttons for first, previous, next and latest. On desktop and web, also the left and right arrow keys.
+- [x] No moves can be made while a past position is shown
+- [x] If a new move arrives while browsing, the view stays where it is and "latest" is visibly marked
+- [x] The game-over dialog does not reappear while browsing
+- [x] Browsing also works after the game has ended
 
 ## Implementation notes
 - The full history is already on the client as `ChessGameHistory`. A past position is `getBoardState` for the first *n* moves, so no protocol change is needed.
@@ -31,3 +31,6 @@ SAN list (capture, castling, promotion, check, mate, custom start FEN); `GameScr
 
 ## Docs
 arc42 chapter 5.
+
+## Status
+Done. Castling that gives check is shown without the `+`, because `SanUtils.moveToSan` in `chess-core` returns early for castling.

@@ -7,6 +7,7 @@ import mockwebserver3.MockWebServer
 import okhttp3.WebSocketListener
 import xyz.daaren.cheesse.data.ChessServerServiceImpl
 import xyz.daaren.cheesse.data.ConnectionState
+import xyz.daaren.cheesse.data.settings.InMemorySettingsRepository
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.seconds
@@ -18,7 +19,7 @@ class OnlinePlayTest {
         MockWebServer().use { server ->
             server.enqueue(MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {}).build())
             server.start()
-            val service = ChessServerServiceImpl().apply { updateBaseUrl("http://127.0.0.1:${server.port}") }
+            val service = ChessServerServiceImpl(InMemorySettingsRepository("http://127.0.0.1:${server.port}"))
 
             val connection = runBlocking { withTimeout(10.seconds) { service.connectToGameSession(1, "token") } }
 

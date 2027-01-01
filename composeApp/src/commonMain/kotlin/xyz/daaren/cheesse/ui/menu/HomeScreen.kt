@@ -29,7 +29,10 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import cheesse.composeapp.generated.resources.Res
 import cheesse.composeapp.generated.resources.github
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
 import org.jetbrains.compose.resources.painterResource
+import org.kodein.di.compose.rememberInstance
+import xyz.daaren.cheesse.data.LobbyLinks
 import xyz.daaren.cheesse.ui.components.CheeseHolesBackground
 import xyz.daaren.cheesse.ui.game.GameScreen
 import xyz.daaren.cheesse.ui.game.board.PreloadIcons
@@ -53,6 +56,7 @@ class HomeScreen : Screen {
                 navigator.push(GameScreen(session))
             }
         }
+        OpenedLinkEffect(screenModel::joinGame)
         ErrorSnackbar(uiState, dialog, snackbarHostState, screenModel::dismissError)
         HomeDialogs(dialog, uiState, screenModel) { dialog = it }
 
@@ -86,6 +90,18 @@ private fun HomeLayout(
     }
 }
 
+/** Uses links that were opened outside of the app, but only while the player is in the menu. */
+@Composable
+private fun OpenedLinkEffect(onOpen: (String) -> Unit) {
+    val links: LobbyLinks by rememberInstance()
+    LaunchedEffect(links) {
+        links.pending.filterNotNull().collect { link ->
+            links.discard()
+            onOpen(link)
+        }
+    }
+}
+
 /** Errors outside the join dialog appear as a snackbar; the join dialog shows its own inline. */
 @Composable
 private fun ErrorSnackbar(
@@ -94,7 +110,7 @@ private fun ErrorSnackbar(
     hostState: SnackbarHostState,
     onDismiss: () -> Unit,
 ) {
-    val message = uiState.errorMessage.takeIf { dialog != HomeDialog.Join && uiState.waitingLobby == null }
+    val message = uiState.errorMessage.takeIf { dialog != HomeDialog.Join }
     LaunchedEffect(message) {
         if (message != null) {
             hostState.showSnackbar(message, actionLabel = "Dismiss", withDismissAction = false)

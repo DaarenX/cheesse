@@ -14,6 +14,9 @@ class FakeGameSessionConnection : GameSessionConnection {
     override val messages = incoming.receiveAsFlow()
     override val state = MutableStateFlow<ConnectionState>(ConnectionState.Connected)
 
+    /** Whether anyone connected with it. */
+    val isOpened = MutableStateFlow(false)
+
     val sent = mutableListOf<ClientMessage>()
     var isClosed = false
         private set

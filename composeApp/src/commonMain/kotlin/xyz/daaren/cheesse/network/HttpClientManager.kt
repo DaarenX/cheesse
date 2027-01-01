@@ -30,6 +30,8 @@ val clientJson =
 
 fun createHttpClient(baseUrl: String) =
     HttpClient {
+        // Otherwise an error response would only fail later, when its body is read as the expected type.
+        expectSuccess = true
         install(ContentNegotiation) {
             json(clientJson)
         }

@@ -26,6 +26,7 @@ Architecture constraints define the organizational, technical, and process-orien
   - Compose Multiplatform utilizing Material 3 components.
   - Voyager navigation framework with `ScreenModel` architecture.
   - Dependency injection powered by Kodein DI (`kodein-di-framework-compose`).
+  - Jetpack DataStore (`datastore-preferences-core`) for settings on every target.
 - **Networking & Serialization**:
   - Ktor Client utilizing engine adapters per target (`ktor-client-cio` on JVM and Android, `ktor-client-darwin` on iOS, `ktor-client-js-wasm-js` on Web). `ktor-client-android` has no WebSocket support, and `ktor-client-okhttp` ignores the ping interval of the client. CIO supports TLS up to version 1.2 and does not apply Android's block on unencrypted HTTP, so `http://` server URLs work.
   - WebSockets for bi-directional real-time communication.
@@ -38,6 +39,8 @@ Architecture constraints define the organizational, technical, and process-orien
 ## 2.2 Organizational Constraints
 
 - **Build System**: Gradle multi-project build with Kotlin DSL (`build.gradle.kts`, `settings.gradle.kts`) and typesafe project accessors (`enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")`).
+- **Pinned webpack**: The root build script overrides the webpack version of the Kotlin plugin. Webpack 5.105 to 5.108 leave a bare `import.meta` in the bundle, and browsers then refuse to load the web client.
+- **ktlint in `:server`**: Spring's dependency management would force the Kotlin version of the project on ktlint, so its configurations are exempt from it.
 - **Centralized Dependencies**: All library and plugin versions must be managed through the Gradle Version Catalog (`gradle/libs.versions.toml`).
 - **Open Source Licensing**: All components, dependencies, and media assets must adhere to permissive open-source licenses compatible with Apache 2.0 / MIT.
 - **Automated Verification**:
@@ -52,7 +55,7 @@ Architecture constraints define the organizational, technical, and process-orien
   - Code formatting checked via `./gradlew ktlintCheck` and corrected via `./gradlew ktlintFormat`.
   - Composable functions use PascalCase naming convention per `.editorconfig`.
 - **Compiler Flags**:
-  - Strict JSR-305 compiler arguments (`-Xjsr305=strict`, `-Xannotation-default-target=param-property`) enabled on the `:server` module.
+  - Strict JSR-305 compiler arguments (`-Xjsr305=strict`) enabled on the `:server` module.
 - **Testing Conventions**:
   - JUnit 5 (`org.junit.jupiter`) and `kotlin.test`.
   - Test naming follows descriptive backtick syntax: `fun `anonymous users can create a game and join exactly once`()`.

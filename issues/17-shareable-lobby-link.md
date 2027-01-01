@@ -14,17 +14,17 @@ https://cheesse.daaren.xyz/join#token=<uuid>&server=<url-encoded server URL>
 
 ## Requirements
 Sharing:
-- [ ] The lobby card offers "Copy link" with short feedback. The raw token stays visible.
-- [ ] If the server host is `localhost` or a loopback address, say that the link only works on this device
+- [x] The lobby card offers "Copy link" with short feedback. The raw token stays visible.
+- [x] If the server host is `localhost` or a loopback address, say that the link only works on this device
 
 Opening in the browser:
-- [ ] Opening a link starts the web client and joins the game without further input if its server matches the configured one
-- [ ] If the server differs, ask first and show the server's address. On confirmation, switch to it and save it. Never contact an unknown server without confirmation.
-- [ ] Remove the fragment after reading it, so that a reload does not try to join again
-- [ ] Invalid links, full games and unknown tokens show an understandable error on the home screen
+- [x] Opening a link starts the web client and joins the game without further input if its server matches the configured one
+- [x] If the server differs, ask first and show the server's address. On confirmation, switch to it and save it. Never contact an unknown server without confirmation.
+- [x] Remove the fragment after reading it, so that a reload does not try to join again
+- [x] Invalid links, full games and unknown tokens show an understandable error on the home screen
 
 Native apps:
-- [ ] The join field accepts a pasted link as well as a raw token, with the same server check
+- [x] The join field accepts a pasted link as well as a raw token, with the same server check
 
 ## Implementation notes
 - Put building and parsing into one pure class in `commonMain` (for example `LobbyInvite`). Only accept `http` and `https` servers.
@@ -36,3 +36,6 @@ Round trip of build and parse, special characters in the server URL, raw token, 
 
 ## Docs
 arc42 chapters 3 and 6, and technical debt item 3 in chapter 11. Update the README if it describes joining.
+
+## Status
+Done. Checked with the production web client and the desktop app. Whether GitHub Pages serves `join.html` for `/join` can only be seen after the deployment.

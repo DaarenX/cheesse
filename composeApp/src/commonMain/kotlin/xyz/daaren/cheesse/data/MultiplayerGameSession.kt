@@ -23,7 +23,7 @@ class MultiplayerGameSession(
     private val connection: GameSessionConnection,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val timeSource: TimeSource = TimeSource.Monotonic,
-) : GameSession {
+) : TakebackNegotiation {
     private val _state = MutableStateFlow(GameSessionState(isStarted = false, connection = connection.state.value))
     override val state = _state.asStateFlow()
 
@@ -49,24 +49,36 @@ class MultiplayerGameSession(
         connection.send(ClientMessage.Resign)
     }
 
+    override fun requestTakeback() {
+        // Shown before it is sent, for the same reason as moves.
+        _state.update { it.copy(takeback = TakebackStatus.REQUESTED) }
+        val isSent = connection.send(ClientMessage.RequestTakeback)
+        if (!isSent) _state.update { it.copy(takeback = TakebackStatus.UNAVAILABLE) }
+    }
+
+    override fun answerTakeback(accept: Boolean) {
+        connection.send(ClientMessage.RespondTakeback(accept))
+    }
+
     override fun close() {
         connection.close()
         scope.cancel()
     }
 
     private fun receive(message: ServerMessage) {
+        _state.update { it.copy(takeback = it.takeback.after(message, playerColor)) }
         when (message) {
             is ServerMessage.Move -> confirm(message.toHistory(), message.clock)
             is ServerMessage.Snapshot -> {
                 confirm(ChessGameHistory(message.startFen, message.movesUci), message.clock)
                 // Older servers send no snapshot and close the connection when they receive an unknown message.
-                _state.update { it.copy(outcome = message.outcome, opponent = message.opponentPresence(), supportsResigning = true) }
+                _state.update { it.copy(outcome = message.outcome, opponent = message.opponentPresence(), supportsRequests = true) }
             }
             is ServerMessage.PlayerPresence -> if (message.color != playerColor) _state.update { it.copy(opponent = message.toPresence()) }
             is ServerMessage.GameEnded -> _state.update { it.copy(outcome = message.outcome, clock = it.clock?.stopped(message.outcome)) }
             ServerMessage.GameStart -> _state.update { it.copy(isStarted = true) }
             is ServerMessage.Error -> _state.update { it.copy(history = confirmedHistory) }
-            ServerMessage.Unknown -> Unit
+            is ServerMessage.TakebackRequested, is ServerMessage.TakebackResolved, ServerMessage.Unknown -> Unit
         }
     }
 

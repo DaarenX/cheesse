@@ -82,7 +82,7 @@ class GameStatusIntegrationTest : ServerIntegrationTest() {
         white.sendMove("e2e4")
 
         assertContains(white.await<ServerMessage.Error>().message, "Game is over")
-        assertFinished(legacy.id!!, GameOutcome(PlayerColor.BLACK, GameEndReason.CHECKMATE))
+        assertFinished(legacy.id, GameOutcome(PlayerColor.BLACK, GameEndReason.CHECKMATE))
     }
 
     private fun assertFinished(

@@ -3,11 +3,7 @@ package xyz.daaren.cheesse.ui.game
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -15,36 +11,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import xyz.daaren.cheesse.data.ConnectionCloseReason
 import xyz.daaren.cheesse.data.ConnectionState
 import xyz.daaren.cheesse.ui.components.ButtonOptions
 import xyz.daaren.cheesse.ui.components.ButtonVariant
 import xyz.daaren.cheesse.ui.components.CheesseButton
 import xyz.daaren.cheesse.ui.components.CheesseDialog
-import xyz.daaren.cheesse.ui.components.PulsingDot
-import xyz.daaren.cheesse.ui.theme.PillShape
+import xyz.daaren.cheesse.ui.components.StatusBanner
+import xyz.daaren.cheesse.ui.components.StatusBannerColors
 
 /** Lies on top of the game instead of pushing the board down. A finished game no longer needs the connection. */
 @Composable
-internal fun ReconnectingBanner(
-    gameState: GameScreenModelApi.GameState,
-    modifier: Modifier = Modifier,
-) {
+internal fun ReconnectingBanner(gameState: GameScreenModelApi.GameState) {
     val visible = gameState.connection == ConnectionState.Reconnecting && gameState.outcome == null
-    AnimatedVisibility(visible, modifier, enter = fadeIn(), exit = fadeOut()) {
+    AnimatedVisibility(visible, enter = fadeIn(), exit = fadeOut()) {
         val colors = MaterialTheme.colorScheme
-        Row(
-            Modifier.background(colors.errorContainer, PillShape).padding(16.dp, 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            PulsingDot(colors.error)
-            Text("Reconnecting…", style = MaterialTheme.typography.labelLarge, color = colors.onErrorContainer)
-        }
+        StatusBanner("Reconnecting…", StatusBannerColors(colors.errorContainer, colors.onErrorContainer, colors.error), isOngoing = true)
     }
 }
 

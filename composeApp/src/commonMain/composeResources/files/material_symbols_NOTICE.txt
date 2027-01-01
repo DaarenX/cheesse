@@ -19,6 +19,12 @@ ic_online.xml               public
 ic_join.xml                 login
 ic_settings.xml             settings
 ic_flag.xml                 flag
+ic_first.xml                first_page (Material Icons)
+ic_previous.xml             chevron_left (Material Icons)
+ic_next.xml                 chevron_right (Material Icons)
+ic_latest.xml               last_page (Material Icons)
+ic_undo.xml                 undo (Material Icons)
+ic_copy.xml                 content_copy (Material Icons)
 
 Changes: the fill color of these files was set to #000000 so the app can tint
 them, and the ic_* files were renamed.

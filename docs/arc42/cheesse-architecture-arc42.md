@@ -84,6 +84,7 @@ Architecture constraints define the organizational, technical, and process-orien
   - Compose Multiplatform utilizing Material 3 components.
   - Voyager navigation framework with `ScreenModel` architecture.
   - Dependency injection powered by Kodein DI (`kodein-di-framework-compose`).
+  - Jetpack DataStore (`datastore-preferences-core`) for settings on every target.
 - **Networking & Serialization**:
   - Ktor Client utilizing engine adapters per target (`ktor-client-cio` on JVM and Android, `ktor-client-darwin` on iOS, `ktor-client-js-wasm-js` on Web). `ktor-client-android` has no WebSocket support, and `ktor-client-okhttp` ignores the ping interval of the client. CIO supports TLS up to version 1.2 and does not apply Android's block on unencrypted HTTP, so `http://` server URLs work.
   - WebSockets for bi-directional real-time communication.
@@ -96,6 +97,8 @@ Architecture constraints define the organizational, technical, and process-orien
 ## 2.2 Organizational Constraints
 
 - **Build System**: Gradle multi-project build with Kotlin DSL (`build.gradle.kts`, `settings.gradle.kts`) and typesafe project accessors (`enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")`).
+- **Pinned webpack**: The root build script overrides the webpack version of the Kotlin plugin. Webpack 5.105 to 5.108 leave a bare `import.meta` in the bundle, and browsers then refuse to load the web client.
+- **ktlint in `:server`**: Spring's dependency management would force the Kotlin version of the project on ktlint, so its configurations are exempt from it.
 - **Centralized Dependencies**: All library and plugin versions must be managed through the Gradle Version Catalog (`gradle/libs.versions.toml`).
 - **Open Source Licensing**: All components, dependencies, and media assets must adhere to permissive open-source licenses compatible with Apache 2.0 / MIT.
 - **Automated Verification**:
@@ -110,7 +113,7 @@ Architecture constraints define the organizational, technical, and process-orien
   - Code formatting checked via `./gradlew ktlintCheck` and corrected via `./gradlew ktlintFormat`.
   - Composable functions use PascalCase naming convention per `.editorconfig`.
 - **Compiler Flags**:
-  - Strict JSR-305 compiler arguments (`-Xjsr305=strict`, `-Xannotation-default-target=param-property`) enabled on the `:server` module.
+  - Strict JSR-305 compiler arguments (`-Xjsr305=strict`) enabled on the `:server` module.
 - **Testing Conventions**:
   - JUnit 5 (`org.junit.jupiter`) and `kotlin.test`.
   - Test naming follows descriptive backtick syntax: `fun `anonymous users can create a game and join exactly once`()`.
@@ -142,8 +145,8 @@ graph TD
     PlayerA -->|1. Creates Lobby via REST| CheesseClient
     CheesseClient -->|2. Requests Game Creation| CheesseServer
     CheesseServer -->|3. Issues joinToken & playerToken| CheesseClient
-    PlayerA -.->|4. Shares joinToken out-of-band| PlayerB
-    PlayerB -->|5. Joins Game with joinToken| CheesseClient
+    PlayerA -.->|4. Shares lobby link or joinToken out-of-band| PlayerB
+    PlayerB -->|5. Opens link or enters joinToken| CheesseClient
     CheesseClient -->|6. Requests Join| CheesseServer
     CheesseServer -->|7. Issues playerToken & Assigns Color| CheesseClient
     PlayerA <-->|8. Real-time UCI Moves via WebSocket| CheesseServer
@@ -155,7 +158,7 @@ graph TD
 | Actor / External System | Description | Interaction Form |
 |---|---|---|
 | **Host Player** | The creator of a multiplayer game lobby. Selects color preference, receives a join token, and waits for an opponent. | Interacts via Cheesse Compose UI on their device. |
-| **Guest Player** | The opponent who enters a shared join token to participate in a created match. | Interacts via Cheesse Compose UI on their device. |
+| **Guest Player** | The opponent who opens a shared lobby link, or enters the link or join token, to participate in a created match. | Interacts via Cheesse Compose UI on their device. |
 | **Local Players** | Two individuals sharing a single physical device in pass-and-play mode. | Interacts via Cheesse Compose UI offline. |
 | **Out-of-Band Messenger** | External channels (chat apps, email, QR codes) used by the host to transmit the alphanumeric join token to the guest. | Manual user copy-paste or link sharing. |
 
@@ -205,15 +208,31 @@ graph LR
 - **Client to Server Messages (`ClientMessage`)**:
   - `{"type": "xyz.daaren.cheesse.api.ClientMessage.Move", "moveUci": "e2e4"}`
   - `{"type": "xyz.daaren.cheesse.api.ClientMessage.Resign"}` (version 2): Ends a running game as a loss, on either player's turn. Clients only send it after a `Snapshot`.
+  - `{"type": "xyz.daaren.cheesse.api.ClientMessage.RequestTakeback"}` (version 2): Asks the opponent to take back the sender's last move. Clients only send it after a `Snapshot`.
+  - `{"type": "xyz.daaren.cheesse.api.ClientMessage.RespondTakeback", "accept": true}` (version 2): Answers the open request of the opponent.
 - **Server to Client Messages (`ServerMessage`)**:
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.GameStart"}`: Broadcast whenever a player connects and both colors are connected.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Move", "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1", "startFen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "movesUci": ["e2e4"], "clock": {"whiteMs": 181500, "blackMs": 180000, "running": "BLACK"}}`: Broadcast after a valid move, carrying the full move history. `clock` is `null` in unlimited games.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Snapshot", "startFen": "...", "movesUci": ["e2e4"], "outcome": null, "opponentConnected": true, "opponentForfeitInMs": null, "timeControl": {"initialMs": 180000, "incrementMs": 2000}, "clock": {"whiteMs": 180000, "blackMs": 180000, "running": null}}` (version 2): The complete game, always the first message on a connection. Sent again to everyone when the clock starts. `opponentConnected` is `null` unless the game is active. Version 1 connections to a game with moves receive a `Move` with the full history instead.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.GameEnded", "outcome": {"winner": "BLACK", "reason": "CHECKMATE"}}` (version 2): Broadcast when the game finishes, after the final `Move` if a move ended it. `winner` is `null` for a draw.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.PlayerPresence", "color": "BLACK", "connected": false, "forfeitInMs": 60000}` (version 2): Broadcast in an active game when the last connection of a player closes, and with `"connected": true` when the player connects again.
+  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.TakebackRequested", "by": "WHITE"}` (version 2): Broadcast when a player asks for a takeback, and sent to players who connect while the request is open.
+  - `{"type": "xyz.daaren.cheesse.api.ServerMessage.TakebackResolved", "accepted": true}` (version 2): Broadcast when the request is answered, or cancelled by a move, a disconnect or the end of the game. After `"accepted": true`, a `Move` with the shortened history follows.
   - `{"type": "xyz.daaren.cheesse.api.ServerMessage.Error", "message": "It is not your turn"}`: Unicast reply on illegal action (also `Illegal move: ...`, `Waiting for an opponent to join` and `Game is over: ...`).
 
-#### 3. Database Interface (R2DBC, Port 5432)
+#### 3. Lobby Links
+
+```
+https://cheesse.daaren.xyz/join#token=<uuid>&server=<url-encoded server URL>
+```
+
+- The data is in the fragment, which browsers do not send, so the host of the web client never sees the token.
+- The scheme is that of the server, because browsers block insecure requests from a secure page.
+- `join.html` forwards to the web client and keeps the fragment. The client removes it from the address after reading it.
+- With the Android app installed, the link opens the app instead (intent filter for `/join` in the manifest). Android only does that without asking once the domain is verified, see 7.4.
+- A link can name any server. Unless it is the configured one, the client asks before it contacts it.
+
+#### 4. Database Interface (R2DBC, Port 5432)
 
 - **Protocol**: Reactive Relational Database Connectivity (R2DBC) over TCP.
 - **Data Store**: PostgreSQL running default schema `cheesse`. Non-blocking queries via Spring Data R2DBC repositories.
@@ -256,7 +275,7 @@ graph TD
 ```
 
 - **`:shared`**: Houses common DTOs (`GameRequests.kt`, `GameResponses.kt`, `GameMoveMessage.kt`), constants (`SERVER_PORT`), and chess engine definitions.
-- **`:composeApp`**: Implements shared Compose UI screens (`HomeScreen`, `GameScreen`, `SettingsScreen`), Voyager `ScreenModel` state machines, DI configurations (`KodeinProvider.kt`), and client network services (`ChessServerService.kt`).
+- **`:composeApp`**: Implements shared Compose UI screens (`HomeScreen`, `GameScreen`, `SettingsScreen`), Voyager `ScreenModel` state machines, DI configurations (`AppDependencies.kt`), and client network services (`ChessServerService.kt`).
 - **`:server`**: Dedicated reactive JVM backend responsible for persistence, validation, and real-time session routing.
 - **Platform Shells (`:androidApp`, `iosApp`)**: Minimal native wrappers providing application entry points (`MainActivity` on Android, `MainViewController` on iOS).
 
@@ -265,13 +284,13 @@ graph TD
 The client user interface follows unidirectional data flow:
 1. **Model**: Immutable view states (`HomeScreenModelApi.HomeUiState`, `GameScreenModelApi.GameState`) modeled as Kotlin data classes and exposed as `StateFlow`.
 2. **View**: Declarative `@Composable` functions observing states via `collectAsState()` and rendering UI widgets accordingly.
-3. **Intent / Event**: User gestures (drag, tap, button click) trigger explicit methods on the `ScreenModel` (`makeMove`, `createGame`, `joinGame`).
+3. **Intent / Event**: User gestures (drag, tap, button click) trigger explicit methods on the `ScreenModel` (`makeMove`, `showPosition`, `createGame`, `joinGame`).
 4. **Side Effects**: Ephemeral one-shot occurrences (e.g., navigating to `GameScreen` upon match start) are emitted through buffered `SharedFlow` (`gameStartEvents`).
 
 ### 4.2.3 Layered Separation with Port/Adapter Pattern
 
 To prevent tight coupling between WebSockets, REST, business rules, client UI, and persistence:
-- **Shared Domain & Engine Adapter**: `ChessEngineAdapter` in `:shared` encapsulates the third-party `chess-core` library behind a clean domain interface (`applyMove`, `activePlayerColor`, `getBoardState`, operating on a replayable `ChessGameHistory`), isolating third-party engine logic and domain types (`ChessPiece`, `ChessSquare`, `ChessMove`, `ChessGameResult`) from both server and client presentation layers.
+- **Shared Domain & Engine Adapter**: `ChessEngineAdapter` in `:shared` encapsulates the third-party `chess-core` library behind a clean domain interface (`applyMove`, `takeBack`, `activePlayerColor`, `getBoardState`, operating on a replayable `ChessGameHistory`), isolating third-party engine logic and domain types (`ChessPiece`, `ChessSquare`, `ChessMove`, `ChessGameResult`) from both server and client presentation layers.
 - **Presentation Layer**: `GameController` (REST) and `GameSessionWebSocketHandler` (WebSocket). Handlers only interact with domain services.
 - **Server Domain Layer**: `GameService` manages the game lifecycle and player token verification, `GamePlayService` decides what happens in a running game, and `GameStore` saves changes with optimistic locking.
 - **Persistence Layer**: `GameRepository` manages non-blocking SQL queries and entity persistence (`GameEntity`).
@@ -344,7 +363,7 @@ graph TD
 The `:shared` module provides the shared contracts, engine abstraction, and domain models between clients and backend:
 
 - **`xyz.daaren.cheesse.Constants`**: Defines global constants such as default `SERVER_PORT = 8080` and `DEFAULT_FEN`.
-- **`xyz.daaren.cheesse.domain.chess.ChessEngineAdapter`**: Multiplatform interface and implementation (`DefaultChessEngineAdapter`) encapsulating `chess-core` operations (`applyMove`, `activePlayerColor`, `getBoardState`). `applyMove` and `getBoardState` take a `ChessGameHistory` (start FEN + UCI moves) and replay it, so draw rules that depend on earlier positions (threefold repetition) are evaluated. Moves after the game has ended are rejected with `ChessMoveResult.GameOver`. `getBoardState` also reports captured pieces, the last move and, when the side to move is in check, its king's square (used for board highlights). These come directly from `chess-core`, so promotions and custom start positions are handled there.
+- **`xyz.daaren.cheesse.domain.chess.ChessEngineAdapter`**: Multiplatform interface and implementation (`DefaultChessEngineAdapter`) encapsulating `chess-core` operations (`applyMove`, `takeBack`, `activePlayerColor`, `getBoardState`). `applyMove` and `getBoardState` take a `ChessGameHistory` (start FEN + UCI moves) and replay it, so draw rules that depend on earlier positions (threefold repetition) are evaluated. Moves after the game has ended are rejected with `ChessMoveResult.GameOver`. `getBoardState` also reports captured pieces, the last move and, when the side to move is in check, its king's square (used for board highlights), as well as all moves in standard notation (`ChessMoveList`). These come directly from `chess-core`, so promotions and custom start positions are handled there.
 - **`xyz.daaren.cheesse.domain.chess.ChessModels`**: Clean domain types (`ChessPiece`, `ChessPieceType`, `ChessSquare`, `ChessMove`, `ChessGameResult`, `ChessBoardState`, `ChessMoveResult`) isolating presentation layers from third-party engine classes.
 - **`xyz.daaren.cheesse.api.GameRequests`**:
   - `CreateGameRequest`: Encapsulates host color preference (`WHITE`, `BLACK`, `RANDOM`) and the optional `timeControl`.
@@ -356,8 +375,8 @@ The `:shared` module provides the shared contracts, engine abstraction, and doma
 - **`xyz.daaren.cheesse.api.GameOutcome`**: `GameStatus` (`WAITING`, `ACTIVE`, `FINISHED`), `GameEndReason` and `GameOutcome(winner, reason)`, where no winner means a draw. `ChessGameResult.toOutcome()` maps results on the board to it; resignation, timeout and abandonment only exist as outcomes.
 - **`xyz.daaren.cheesse.api.TimeControl`**: `TimeControl(initialMs, incrementMs)`, where a missing time control means unlimited time, and `ClockState(whiteMs, blackMs, running)`.
 - **`xyz.daaren.cheesse.api.GameMoveMessage`**:
-  - `ClientMessage`: Sealed class for inbound frames (`Move(moveUci: String)`, and since protocol version 2 `Resign`).
-  - `ServerMessage`: Sealed class for outbound frames (`Move(fen: String, startFen: String?, movesUci: List<String>)`, `Error(message: String)`, `GameStart`, and since protocol version 2 `Snapshot(startFen, movesUci, outcome, …)`, `GameEnded(outcome)` and `PlayerPresence(color, connected, forfeitInMs)`). `Unknown` stands in for types of newer servers.
+  - `ClientMessage`: Sealed class for inbound frames (`Move(moveUci: String)`, and since protocol version 2 `Resign`, `RequestTakeback` and `RespondTakeback(accept)`).
+  - `ServerMessage`: Sealed class for outbound frames (`Move(fen: String, startFen: String?, movesUci: List<String>)`, `Error(message: String)`, `GameStart`, and since protocol version 2 `Snapshot(startFen, movesUci, outcome, …)`, `GameEnded(outcome)`, `PlayerPresence(color, connected, forfeitInMs)`, `TakebackRequested(by)` and `TakebackResolved(accepted)`). `Unknown` stands in for types of newer servers.
 
 ### 5.2.2 Whitebox `:server`
 
@@ -376,7 +395,7 @@ graph TD
     subgraph Domain Layer
         GS["GameService"]
         GPS["GamePlayService"]
-        RULES["GameRules"]
+        RULES["GameRules, TakebackRules"]
         TIME["GameTimekeeper"]
         STORE["GameStore (optimistic locking)"]
         CEC["ChessEngineConfiguration (@Bean ChessEngineAdapter)"]
@@ -412,8 +431,9 @@ graph TD
 - **`GameExceptionHandler`**: `@RestControllerAdvice` converting domain exceptions into standardized HTTP responses (404 Not Found, 409 Conflict, 400 Bad Request).
 - **`GameSessionWebSocketHandler`**, **`GameSessionCoordinator`**, **`GameConnectionRegistry`**: The WebSocket gateway, see 5.3.2. Authentication is delegated to `GameService` and move execution to `GamePlayService`.
 - **`GameService`**: Creates, joins and looks up games: transactional lobby creation, atomic player seat assignments and token authentication.
-- **`GamePlayService`**: Everything that can happen in a running game: moves, resignation, abandonment, starting the clock and timeouts. Combines `GameRules` and `GameStore`.
+- **`GamePlayService`**: Everything that can happen in a running game: moves, takebacks, resignation, abandonment, starting the clock and timeouts. Combines `GameRules`, `TakebackRules` and `GameStore`.
 - **`GameRules`**: Decides what an action does to a game, without saving anything. Rejects everything in `WAITING` and `FINISHED` games.
+- **`TakebackRules`**: Decides whether a player has a move to take back, and what the game looks like without it. Whether the opponent agrees is up to `TakebackNegotiator`.
 - **`GameTimekeeper`** and **`GameClock`**: `GameClock` is the pure calculation of both clocks. `GameTimekeeper` applies it to games with the injected `java.time.Clock` and decides how a timeout ends.
 - **`GameStore`**: Loads games and saves changes with optimistic locking and bounded retries.
 - **`ChessEngineConfiguration`**: Spring `@Configuration` defining a `@Bean` supplying the shared `DefaultChessEngineAdapter` to `GameRules` and `GameTimekeeper`.
@@ -442,6 +462,8 @@ graph TD
         GSession["GameSession (Offline / Multiplayer)"]
         RGC["ReconnectingGameConnection"]
         HCM["HttpClientManager (createHttpClient)"]
+        SR["SettingsRepository (DataStore)"]
+        LL["LobbyLinks"]
     end
 
     HS --> HSM
@@ -454,30 +476,35 @@ graph TD
     GSession --> RGC
     CSS --> RGC
     CSS --> HCM
+    CSS --> SR
+    LL --> HS
 ```
 
 - **Screens**:
-  - `HomeScreen` (`ui/menu/`): Hero with logo, action card (local game, create online game, join with token, settings), the create/join dialogs (`HomeDialogs.kt`), the waiting lobby (`LobbyCard.kt`), and errors as a snackbar.
-  - `GameScreen` (`ui/game/`): Lays out the board between two `PlayerBar`s (portrait) or beside them (landscape, `GameLayout.kt`). The bars show the captured pieces, a disconnected opponent and, in timed games, the clock (`Countdown.kt`). It also shows the dialogs of a game (`GamePrompts.kt`, `GameDialogs.kt`). Leaving a running online game asks for confirmation first (`GameExit`), also for the Android back gesture, which `App` passes to screens that implement `BackInterceptor`.
-  - `SettingsScreen`: Allows users to configure and persist the backend server URL.
+  - `HomeScreen` (`ui/menu/`): Hero with logo, action card (local game, create online game, join game, settings), the dialogs to create a game, to join one and to confirm an unknown server (`HomeDialogs.kt`), the waiting lobby with its link (`LobbyCard.kt`), and errors as a snackbar.
+  - `GameScreen` (`ui/game/`): Lays out the board between two `PlayerBar`s with the moves in a single line below (portrait), or beside the bars and the list of moves (landscape, `GameLayout.kt`). The left and right arrow keys step through the moves. The bars show the captured pieces, a disconnected opponent and, in timed games, the clock (`Countdown.kt`). It also shows the dialogs of a game (`GamePrompts.kt`, `GameDialogs.kt`) and the state of a takeback request (`TakebackPrompt.kt`). Leaving a running online game asks for confirmation first (`GameExit`), also for the Android back gesture, which `App` passes to screens that implement `BackInterceptor`.
+  - `SettingsScreen`: Allows users to configure and persist the backend server URL, and rejects anything but `http` and `https` addresses with a host.
+- **Move history** (`ui/game/history/`): `MoveHistoryPanel` and `MoveHistoryStrip` show the moves, `HistoryControls` the buttons and arrow keys. `HistoryView` in `ui/game/` decides which position is shown.
 - **Board** (`ui/game/board/`):
-  - `Chessboard`: Orchestrates selection, drops and promotion; holds only UI state.
+  - `Chessboard` / `BoardInteractionState`: Players move by dragging a piece, or by clicking it and then its target. Holds only UI state: selection, open promotion and the last drop.
   - `BoardBackground` / `BoardCoordinates`: Canvas drawing of squares, highlights (last move, selection, check) and labels.
   - `BoardPiece` / `PieceGlyph`: Draggable, animated pieces drawn as outlined glyphs.
-  - `MoveHints`: Animated dots and capture rings.
-  - Pure helpers with tests: `BoardGeometry` (square offsets, castling rook origins), `DropDecision` (`resolveDrop`), `BoardDrops` (`piecePlacements`), and `CapturedMaterial` in `ui/game/`.
+  - `MoveHints`: Animated dots and capture rings for the selected piece.
+  - Pure helpers with tests: `BoardGeometry` (square offsets, the square under a position, castling rook origins), `ClickDecision` (`resolveClick`), `MoveDecision` (`resolveMove`), `BoardDrops` (`piecePlacements`), and `CapturedMaterial` in `ui/game/`.
 - **Design system**:
   - `ui/theme/`: `CheesseTheme`, light/dark color schemes, Nunito typography, shapes, `BoardColors` (`LocalBoardColors`) and `Motion` specs.
-  - `ui/components/`: `CheesseButton`, `CheesseCard`, `CheesseDialog`, `CheesseTopBar`, `SegmentedChoice`, `PulsingDot`, `CheeseHolesBackground`.
+  - `ui/components/`: `CheesseButton`, `CheesseCard`, `CheesseDialog`, `CheesseTopBar`, `SegmentedChoice`, `StatusBanner`, `PulsingDot`, `CheeseHolesBackground`.
 - **ScreenModels**:
-  - `HomeScreenModel`: Manages lobby state, token inputs, waiting room status, and navigation events. It owns an online session until the game starts and closes it when the player cancels; afterwards `GameScreenModel` owns it and closes it when the screen is left.
-  - `GameScreenModel`: Manages the interactive chessboard state, move legality calculation, turn enforcement, and piece capture diffing.
+  - `HomeScreenModel`: Manages lobby state, token and link inputs, waiting room status, and navigation events. Its `OnlineGameLauncher` owns an online session until the game starts and closes it when the player cancels; afterwards `GameScreenModel` owns it and closes it when the screen is left.
+  - `GameScreenModel`: Manages the interactive chessboard state, move legality calculation and turn enforcement. `GameStateFactory` combines the session with the `HistoryView`: everything on the board describes the shown position, while turn, clock and result always describe the game itself. Moves are only possible in the latest position.
 - **Data & Services**:
-  - `ChessServerService`: High-level networking facade for REST calls and WebSocket connection establishment.
-  - `GameSession`: Polymorphic abstraction (`isTurnAllowed`, `sendMove`, and `state` as a `StateFlow` of history, outcome and connection) with implementations `OfflineGameSession` (local game) and `MultiplayerGameSession` (online game). The latter folds every `ServerMessage` into its state, so screens that start observing late miss nothing. It shows a move before the server confirms it and takes it back when the server answers with `Error`.
+  - `ChessServerService`: High-level networking facade for REST calls and WebSocket connection establishment. Every request waits until the saved server URL is loaded.
+  - `SettingsRepository`: The settings that survive a restart, stored with DataStore (see 8.5.2).
+  - `LobbyInvite`: Builds and parses lobby links (see chapter 3). `LobbyLinks` holds a link that was opened outside of the app until the home screen can use it. During a game, `OpenedLinkHandler` asks before the player leaves it.
+  - `GameSession`: Polymorphic abstraction (`isTurnAllowed`, `sendMove`, and `state` as a `StateFlow` of history, outcome and connection) with implementations `OfflineGameSession` (local game) and `MultiplayerGameSession` (online game). The latter folds every `ServerMessage` into its state, so screens that start observing late miss nothing. It shows a move before the server confirms it and takes it back when the server answers with `Error`. What only one of them can do is an own interface: `UndoableSession` for local games and `TakebackNegotiation` for online games.
   - `ClockReading`: The clocks as the server last reported them. Counts down locally on a monotonic clock until the next report, and never ends a game itself.
   - `GameSessionConnection`: The connection of an online game: `messages`, `send`, `close` and `state` (`Connecting`, `Connected`, `Reconnecting`, `Closed(reason)`). `ReconnectingGameConnection` implements it on top of a `GameSocketConnector` (one connection attempt, implemented with Ktor by `KtorGameSocketConnector`) and `ReconnectBackoff` (the waiting times), so the retry behaviour is tested without a network.
-  - `KodeinProvider`: Application dependency injection module binding singletons, providers, and factory view models.
+  - `AppDependencies`: Application dependency injection module binding singletons, providers, and factory view models. Every platform creates one per process and passes in its storage for the settings. On Android it belongs to `CheesseApplication`, so it survives the activity.
 
 ---
 
@@ -500,7 +527,7 @@ suspend fun executeMove(player: AuthenticatedParticipant, moveUci: String): Play
 3. It is the other player's turn → `NotYourTurn`.
 4. The engine replays the full history and validates the move → `IllegalMove`, or `Success` with the new FEN, PGN and history. If the move ends the game, `FINISHED` and the outcome are part of the same write.
 
-Resignation and abandonment work the same way: the change finishes the game if it is `ACTIVE`, and does nothing otherwise.
+Resignation and abandonment work the same way: the change finishes the game if it is `ACTIVE`, and does nothing otherwise. A takeback (`TakebackRules.takeBack`) removes one half-move, or two if the opponent has already answered, and recalculates FEN and PGN.
 
 `GameStore.update` saves with optimistic locking (`games.version`). If another write got in between, it reloads the game and evaluates the change again, at most five times (ADR-009).
 
@@ -515,8 +542,10 @@ Resignation and abandonment work the same way: the change finishes the game if i
 | `GameSessionCoordinator` | Reacts to connects, messages and disconnects, and decides who is told what. |
 | `PlayerPresenceMonitor` | Announces when a player disappears or returns, and lets players who stay away lose by abandonment. |
 | `GameClockMonitor` | Starts the clock when both players are connected for the first time, and ends the game when a clock reaches zero. |
+| `TakebackRequests` | The open takeback request of every game, in memory. |
+| `TakebackNegotiator` | Checks takeback requests, passes them on and carries them out once the opponent accepts. |
 | `GameMessageFactory` | Builds `Move` and `Snapshot` from a game. |
-| `GameEndAnnouncer` | Broadcasts `GameEnded` and stops all timers of the game. |
+| `GameEndAnnouncer` | Broadcasts `GameEnded`, stops all timers of the game and cancels an open takeback request. |
 | `GameTimers` | Runs delayed actions under the lock of their game, in memory. |
 | `ConnectionHeartbeat` | Pings the client and closes the connection when it shows no sign of life. |
 | `GameCleanupJob` | Regularly deletes abandoned lobbies and games that nobody is connected to. |
@@ -566,8 +595,8 @@ sequenceDiagram
     GS-->>WSHandler: AuthenticatedParticipant
     WSHandler->>WSHandler: Register connection
     WSHandler-->>Service: ServerMessage.Snapshot (no moves yet)
-    Model->>UI: Update HomeUiState(waitingLobby = WaitingLobby(joinToken))
-    UI-->>Host: Displays "Share this join token: <UUID>"
+    Model->>UI: Update HomeUiState(waitingLobby = WaitingLobby(invite))
+    UI-->>Host: Shows the join token and "Copy link"
 ```
 
 ---
@@ -590,8 +619,13 @@ sequenceDiagram
     participant WSHandler as GameSessionWebSocketHandler
     participant HostService as Host ChessServerService
 
-    Guest->>GuestUI: Enters joinToken, clicks "JOIN"
-    GuestUI->>GuestModel: joinGame(token)
+    Guest->>GuestUI: Opens the lobby link, or enters link or joinToken
+    GuestUI->>GuestModel: joinGame(input)
+    opt The link names another server than the configured one
+        GuestModel-->>Guest: "Switch server?"
+        Guest->>GuestModel: answerUnknownServer(join = true)
+        GuestModel->>GuestService: updateBaseUrl(server), which also saves it
+    end
     GuestModel->>GuestService: joinGame(token)
     GuestService->>Backend: POST /games/join {"token": "..."}
     Backend->>GS: joinGame(token)
@@ -613,6 +647,10 @@ sequenceDiagram
     Note over GuestUI,Host: Both clients automatically push GameScreen(session)
 ```
 
+- An unknown server is never contacted before the player agrees. Declining changes nothing.
+- A link that is opened during a game waits. The player is asked whether to leave the game, and declining discards the link.
+- An unknown token (`404`), a full game (`409`) and an invalid link are explained on the home screen.
+
 ---
 
 ## 6.3 Scenario 3: Real-Time Move Execution & Validation
@@ -632,7 +670,7 @@ sequenceDiagram
     participant Repo as GameStore
     participant OpponentSession as Opponent MultiplayerGameSession
 
-    Player->>UI: Drags White Pawn e2 -> e4
+    Player->>UI: Drags the pawn from e2 to e4, or clicks both squares
     UI->>Model: makeMove("e2e4")
     Model->>Session: sendMove("e2e4")
     Session->>WSHandler: ClientMessage.Move("e2e4")
@@ -794,7 +832,47 @@ sequenceDiagram
 
 ---
 
-## 6.8 Scenario 8: Local Pass-and-Play Gameplay
+## 6.8 Scenario 8: Takeback in an Online Game
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant White as White (client)
+    participant Coord as GameSessionCoordinator
+    participant Neg as TakebackNegotiator
+    participant GPS as GamePlayService
+    participant Black as Black (client)
+
+    White->>Coord: ClientMessage.RequestTakeback
+    Coord->>Neg: request(connection)
+    Neg->>GPS: takebackObstacle(participant)
+    GPS-->>Neg: None, White has a move to take back
+    Neg-->>White: TakebackRequested(by = WHITE)
+    Neg-->>Black: TakebackRequested(by = WHITE)
+    Note over Black: "Allow takeback?" next to the board, which stays usable
+    alt Black accepts
+        Black->>Coord: ClientMessage.RespondTakeback(accept = true)
+        Coord->>Neg: respond(connection, accept)
+        Neg->>GPS: takeBack(gameId, WHITE)
+        Neg-->>White: TakebackResolved(accepted = true)
+        Neg-->>Black: TakebackResolved(accepted = true)
+        Coord-->>White: Move with the shortened history
+        Coord-->>Black: Move with the shortened history
+    else Black declines
+        Black->>Coord: ClientMessage.RespondTakeback(accept = false)
+        Neg-->>White: TakebackResolved(accepted = false)
+        Neg-->>Black: TakebackResolved(accepted = false)
+    end
+```
+
+- If the opponent has already answered the move, both half-moves are removed. It is always the requester's turn afterwards.
+- A new move, a disconnect of either player and the end of the game cancel the request with `TakebackResolved(accepted = false)`.
+- The request is answered with `Error` if the requester has not moved yet, if a request is already open, or if the opponent is not connected or uses protocol version 1.
+- Used time is not returned. The clock of the requester runs from the moment of acceptance.
+
+---
+
+## 6.9 Scenario 9: Local Pass-and-Play Gameplay
 
 For local offline gameplay, no network activity occurs:
 
@@ -806,6 +884,7 @@ For local offline gameplay, no network activity occurs:
    - `OfflineGameSession.isTurnAllowed(color)` returns `true` regardless of turn color.
    - `chessEngineAdapter.applyMove(currentHistory, moveUci)` evaluates legality locally.
    - On success, the new `GameSessionState` triggers recomposition on `GameScreen`.
+5. The undo button removes the last half-move from the history (`OfflineGameSession.undo()`), also after the end of the game. Position, captured pieces, result and repetition count follow from replaying the rest.
 # 7. Deployment View
 
 The deployment view describes the technical infrastructure, target platforms, container topologies, and distribution channels for Cheesse.
@@ -880,10 +959,28 @@ The Spring Boot backend is compiled into a standalone executable JAR:
 
 | Target Platform | Packaging Format | Build Command | Distribution Channel |
 |---|---|---|---|
-| **Desktop JVM** | Uber JAR / Native installer (DMG, MSI, DEB) | `./gradlew packageUberJarForCurrentOS` | GitHub Releases / Direct Download |
+| **Desktop JVM** | Uber JAR, minified with ProGuard / Native installer (DMG, MSI, DEB) | `./gradlew :composeApp:packageReleaseUberJarForCurrentOS` | GitHub Releases / Direct Download |
 | **Web (Wasm)** | Wasm executable + JS glue + HTML assets | `./gradlew :composeApp:wasmJsBrowserDistribution` | Static Web Host / GitHub Pages |
 | **Android** | Signed APK / Android App Bundle (`.aab`) | `./gradlew :androidApp:assembleDebug` | Google Play Store / Sideloading |
 | **iOS** | Static framework (`ComposeApp.framework`) | Xcode Archive via `iosApp.xcodeproj` | Apple TestFlight / App Store |
+
+- **Release JAR**: ProGuard removes unused code, but does not obfuscate. Code that is only reached by reflection or service loading has to be kept in [`proguard-rules.pro`](../../composeApp/proguard-rules.pro). A successful build proves little, so start the JAR and play a local and an online game after changing dependencies or rules.
+- **Icons**: All icons are generated from `composeApp/src/webMain/resources/favicon.svg`. The icons for the installers are next to `Main.kt` in `src/jvmMain/resources`.
+
+## 7.4 Continuous Deployment
+
+Every push to `main` runs [`deploy.yml`](../../.github/workflows/deploy.yml):
+
+| Job | Runs on | Result |
+|---|---|---|
+| `build` | Linux | `./gradlew build`, then the server JAR, the unsigned APK and the web client as artifacts |
+| `pages` | Linux, after `build` | Publishes the web client on GitHub Pages. The only job with write permissions |
+| `desktop` | Linux, macOS and Windows | One release JAR per system |
+| `ios` | macOS | The app for the simulator |
+
+### Lobby Links in the Android App
+
+Android only opens lobby links in the app without asking if `https://cheesse.daaren.xyz/.well-known/assetlinks.json` names the package `xyz.daaren.cheesse` and the SHA-256 fingerprint of the key that signed the app. The file is still missing, because there is no release key yet. It belongs in `composeApp/src/webMain/resources/.well-known/`, and `deploy.yml` already publishes hidden files. Until then, the links open the browser, unless the user allows them for the app in the Android settings.
 # 8. Cross-Cutting Concepts
 
 Cross-cutting concepts govern recurring patterns, architectural principles, and shared implementations across multiple modules in Cheesse.
@@ -907,6 +1004,12 @@ sealed class ClientMessage {
     // Since protocol version 2
     @Serializable
     data object Resign : ClientMessage()
+
+    @Serializable
+    data object RequestTakeback : ClientMessage()
+
+    @Serializable
+    data class RespondTakeback(val accept: Boolean) : ClientMessage()
 }
 
 @Serializable
@@ -942,6 +1045,12 @@ sealed class ServerMessage {
 
     @Serializable
     data class PlayerPresence(val color: PlayerColor, val connected: Boolean, val forfeitInMs: Long? = null) : ServerMessage()
+
+    @Serializable
+    data class TakebackRequested(val by: PlayerColor) : ServerMessage()
+
+    @Serializable
+    data class TakebackResolved(val accepted: Boolean) : ServerMessage()
 
     @Serializable
     data object Unknown : ServerMessage() // never sent
@@ -1047,7 +1156,7 @@ class GameExceptionHandler {
 ### 8.4.2 WebSocket Layer (`GameSessionCoordinator`)
 
 WebSocket errors are segregated into recoverable and unrecoverable failures:
-- **Recoverable (Turn or Move Violation, Game Already Over)**: Replies to the sender with `ServerMessage.Error("It is not your turn")` (or `"Illegal move: ..."`, `"Waiting for an opponent to join"`, `"Game is over: ..."`).
+- **Recoverable (Turn or Move Violation, Game Already Over)**: Replies to the sender with `ServerMessage.Error("It is not your turn")` (or `"Illegal move: ..."`, `"Waiting for an opponent to join"`, `"Game is over: ..."`, and the reasons why a takeback is not possible).
 - **Unrecoverable (Auth Failure / Malformed JSON)**: Closes connection with standard WebSocket close codes (`1008 POLICY_VIOLATION` for auth, `1007 BAD_DATA` for malformed JSON).
 
 ### 8.4.3 Client Side of a Connection
@@ -1082,6 +1191,23 @@ All client styling goes through the Cheesse design system (ADR-008):
 4. **Motion**: Animations use the shared specs in `Motion` (piece moves, snap-back, button press, dialog entrance, color changes). Screen changes slide and fade, with the direction following Voyager's push/pop.
 5. **Components**: Screens use the components in `ui/components/` instead of styling Material widgets inline.
 6. **Engine data for highlights**: The last move and the checked king's square come from `ChessBoardState.lastMove` / `checkedKingSquare`, computed by `DefaultChessEngineAdapter`. The UI never inspects the engine directly.
+
+---
+
+## 8.5.2 Client Settings
+
+The server URL is stored with Jetpack DataStore behind `SettingsRepository`. Every platform provides the place and creates one store per process:
+
+| Platform | Place |
+|---|---|
+| Android | `datastore/` in the files directory of the app |
+| iOS | `Application Support` directory of the app |
+| Desktop | `~/.config/cheesse` or `$XDG_CONFIG_HOME/cheesse` (Linux), `~/Library/Application Support/Cheesse` (macOS), `%APPDATA%\Cheesse` (Windows) |
+| Web | `localStorage` with the key `cheesse-settings`. The default of DataStore, `sessionStorage`, would be lost when the tab closes |
+
+- `parseServerUrl` is the only way into the storage, and also checks what comes out of it. It only accepts `http` and `https` addresses with a host, and brings equal addresses into the same form.
+- Unreadable data counts as empty, and errors while saving are only logged. The app then uses the default `http://127.0.0.1:8080`.
+- Changing the server closes the shared `HttpClient` and every connection with it, so saving the same address again does nothing.
 
 ---
 
@@ -1283,6 +1409,23 @@ This section records significant architectural decisions (ADRs) made in Cheesse,
   - *Positive*: Old and new clients can play against each other on the same server.
   - *Positive*: A (re)connecting client always receives the complete game.
   - *Negative*: Version 1 clients are not told about endings that are not on the board, such as a resignation. Their next move is answered with an error.
+
+---
+
+## ADR-011: Store Client Settings with Jetpack DataStore
+
+- **Status**: Accepted
+- **Date**: 2026-12-26
+- **Context**: The server URL was only kept in memory, so every start began with the default address. It has to survive a restart on Android, iOS, desktop and in the browser.
+- **Options Considered**:
+  1. An own `expect`/`actual` storage (`SharedPreferences`, `NSUserDefaults`, a file, `localStorage`): no dependency, but four implementations to maintain and test.
+  2. Jetpack DataStore Preferences: one API for all targets with asynchronous access and handling of corrupt data, but a further dependency.
+- **Decision**: Use option 2 behind the `SettingsRepository` interface. Every platform only provides the place, and `AppDependencies` creates one store per process.
+- **Consequences**:
+  - *Positive*: New settings need no platform code.
+  - *Positive*: Unreadable data is replaced by the defaults instead of crashing the app.
+  - *Negative*: Settings are loaded asynchronously, so `ChessServerService` has to wait for them before the first request.
+  - *Negative*: On the web, DataStore defaults to the session storage, so the store has to be created with `WebLocalStorage`.
 # 10. Quality Requirements
 
 This section details the quality tree and concrete quality scenarios evaluating how Cheesse satisfies its primary non-functional requirements.
@@ -1354,9 +1497,9 @@ This section outlines known technical risks, architectural trade-offs, and track
 - **Current State**: Players can resign, but they cannot agree on a draw.
 - **Remediation Plan**: Add `ClientMessage.OfferDraw` / `AcceptDraw` variants to the shared message protocol.
 
-### 2. Shareable Direct Links
-- **Current State**: Opponents must manually copy and paste the join token into a text field.
-- **Remediation Plan**: Support deep linking (e.g., `https://cheesse.app/join/{token}`) so opponents can join instantly with one click.
+### 2. Lobby Links Only Reach the Installed App on Android
+- **Current State**: Lobby links open the web client. On Android they can open the app, but `assetlinks.json` is still missing, because it needs the fingerprint of the release key (issues 18 and 24). iOS needs a paid Apple account (issue 25).
+- **Workaround**: The native apps accept a pasted link.
 # 12. Glossary
 
 This glossary defines the domain and technical terminology used throughout Cheesse's architecture and codebase.
@@ -1382,6 +1525,7 @@ This glossary defines the domain and technical terminology used throughout Chees
 | Term | Definition |
 |---|---|
 | **Join Token** | A unique 128-bit UUID generated when a multiplayer lobby is created. Shared out-of-band by the host player so an opponent can claim the open seat. |
+| **Lobby Link** | A URL of the web client whose fragment contains the join token and the address of the server. |
 | **Player Token** | A private 128-bit UUID issued exclusively to an authenticated participant (Host or Guest). Required as a query parameter when connecting to the match WebSocket to prevent unauthorized move injection. |
 | **Kotlin Multiplatform (KMP)** | A technology developed by JetBrains enabling developers to write single-source Kotlin logic that compiles to multiple targets (JVM, JavaScript, Wasm, iOS native, Android). |
 | **Compose Multiplatform** | A declarative UI toolkit for Kotlin, extending Google's Jetpack Compose to Desktop, Web (Wasm), Android, and iOS. |

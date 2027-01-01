@@ -125,6 +125,35 @@ class GameClockIntegrationTest : ServerIntegrationTest() {
         assertTrue(clock.whiteMs in 1L..1_000L, "$clock")
     }
 
+    @Test
+    fun `a takeback returns no time and starts the clock of the requester`() {
+        val players = connectPlayers(timedGame()).also { it.play("e2e4") }
+        Thread.sleep(200)
+        players.white.send(ClientMessage.RequestTakeback)
+        players.black.expect<ServerMessage.TakebackRequested>()
+        players.black.send(ClientMessage.RespondTakeback(accept = true))
+
+        val clock = players.white.await<ServerMessage.Move>().clock!!
+
+        assertEquals(PlayerColor.WHITE, clock.running)
+        assertTrue(clock.blackMs in 59_000L..59_800L, "$clock")
+        assertTrue(clock.whiteMs in 61_000L..62_000L, "$clock")
+    }
+
+    @Test
+    fun `the requester can lose on time after a takeback`() {
+        val game = timedGame { it.copy(whiteRemainingMs = 1_500) }
+        val players = connectPlayers(game).also { it.play("e2e4") }
+        change(game.id) { it.copy(whiteRemainingMs = 400) }
+        players.white.send(ClientMessage.RequestTakeback)
+        players.black.expect<ServerMessage.TakebackRequested>()
+
+        players.black.send(ClientMessage.RespondTakeback(accept = true))
+
+        val outcome = players.white.await<ServerMessage.GameEnded>().outcome
+        assertEquals(GameOutcome(PlayerColor.BLACK, GameEndReason.TIMEOUT), outcome)
+    }
+
     private fun timedGame(change: (GameEntity) -> GameEntity = { it }): StartedGame =
         api.startGame(TimeControl(initialMs = 60_000, incrementMs = 2_000)).also { change(it.id, change) }
 

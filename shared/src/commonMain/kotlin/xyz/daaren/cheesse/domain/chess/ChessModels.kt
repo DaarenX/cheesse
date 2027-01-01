@@ -85,6 +85,14 @@ data class ChessBoardState(
     val gameResult: ChessGameResult = ChessGameResult.Ongoing,
     val lastMove: ChessMove? = null,
     val checkedKingSquare: ChessSquare? = null,
+    val moves: ChessMoveList = ChessMoveList(),
+)
+
+/** The moves of a game in standard notation. The first one belongs to [firstColor] and has the number [firstNumber]. */
+data class ChessMoveList(
+    val san: List<String> = emptyList(),
+    val firstNumber: Int = 1,
+    val firstColor: PlayerColor = PlayerColor.WHITE,
 )
 
 /**
@@ -96,7 +104,23 @@ data class ChessGameHistory(
     val movesUci: List<String> = emptyList(),
 ) {
     fun withMove(moveUci: String): ChessGameHistory = copy(movesUci = movesUci + moveUci)
+
+    /** The start position stays as it is. */
+    fun withoutLastMove(): ChessGameHistory = copy(movesUci = movesUci.dropLast(1))
+
+    /**
+     * How many half-moves have to be removed so that a player can repeat their last move: also the answer of the
+     * opponent if it is the player's turn again. Null if the player has not moved yet.
+     */
+    fun halfMovesToTakeBack(isOwnTurn: Boolean): Int? = (if (isOwnTurn) 2 else 1).takeIf { it <= movesUci.size }
 }
+
+/** A game together with the notations of its current position. */
+data class ChessPosition(
+    val history: ChessGameHistory,
+    val fen: String,
+    val pgn: String,
+)
 
 sealed interface ChessMoveResult {
     data class Success(

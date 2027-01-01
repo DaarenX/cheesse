@@ -118,7 +118,7 @@ private fun MainActions(
         val tonal = ButtonOptions(ButtonVariant.Tonal, enabled = !isLoading)
         CheesseButton("Play local", actions.onPlayLocal, wide, ButtonOptions(icon = Res.drawable.ic_person, enabled = !isLoading))
         CheesseButton("Create online game", actions.onCreateOnline, wide, tonal.copy(icon = Res.drawable.ic_online))
-        CheesseButton("Join with token", actions.onJoin, wide, tonal.copy(icon = Res.drawable.ic_join))
+        CheesseButton("Join game", actions.onJoin, wide, tonal.copy(icon = Res.drawable.ic_join))
         CheesseButton(
             "Settings",
             actions.onSettings,

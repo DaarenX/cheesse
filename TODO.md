@@ -27,22 +27,22 @@ Work through these in order.
 
 ## Board and history
 - [ ] [11: Fix pieces getting stuck after a trackpad drag](issues/11-stuck-piece-after-drag.md) (needs a Mac to verify)
-- [ ] [12: Make moves by clicking or tapping](issues/12-click-to-move.md) (needs 11)
-- [ ] [13: Show the move history and browse past positions](issues/13-move-history-view.md)
-- [ ] [14: Take back moves in local games](issues/14-local-takeback.md) (needs 13)
-- [ ] [15: Request a takeback in online games](issues/15-online-takeback.md) (needs 03, 13)
+- [x] [12: Make moves by clicking or tapping](issues/12-click-to-move.md)
+- [x] [13: Show the move history and browse past positions](issues/13-move-history-view.md)
+- [x] [14: Take back moves in local games](issues/14-local-takeback.md) (needs 13)
+- [x] [15: Request a takeback in online games](issues/15-online-takeback.md) (needs 03, 13)
 - [ ] [19: Custom cheese-themed chess pieces](issues/19-custom-piece-icons.md) (design needs approval)
 
 ## Settings and sharing
-- [ ] [16: Persist the server URL with DataStore](issues/16-persist-server-url.md)
-- [ ] [17: Share a lobby as a link](issues/17-shareable-lobby-link.md) (needs 16)
-- [ ] [18: Open lobby links in the Android app](issues/18-android-app-links.md) (needs 17, 24)
+- [x] [16: Persist the server URL with DataStore](issues/16-persist-server-url.md)
+- [x] [17: Share a lobby as a link](issues/17-shareable-lobby-link.md) (needs 16)
+- [ ] [18: Open lobby links in the Android app](issues/18-android-app-links.md) (app side is done; the rest needs 24)
 
 ## Build and release
-- [ ] [20: Update Compose Multiplatform](issues/20-update-compose-multiplatform.md)
-- [ ] [21: App icons for iOS, Windows and Linux](issues/21-app-icons.md)
-- [ ] [22: Ship the minified release JAR](issues/22-release-uber-jar.md)
-- [ ] [23: Use a build matrix for the desktop artifacts](issues/23-ci-build-matrix.md)
+- [x] [20: Update Compose Multiplatform](issues/20-update-compose-multiplatform.md)
+- [ ] [21: App icons for iOS, Windows and Linux](issues/21-app-icons.md) (done except for the Xcode build in CI)
+- [x] [22: Ship the minified release JAR](issues/22-release-uber-jar.md)
+- [x] [23: Use a build matrix for the desktop artifacts](issues/23-ci-build-matrix.md)
 - [ ] [24: Sign the Android APK in CI](issues/24-android-signing.md) (needs keystore and secrets)
 - [ ] [25: Sign the iOS app](issues/25-ios-signing.md) (*blocked*: Apple Developer account; needs 21)
 - [ ] [26: GitHub banner](issues/26-github-banner.md)

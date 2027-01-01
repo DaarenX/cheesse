@@ -1,3 +1,6 @@
+import org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsRootExtension
+import org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsRootPlugin
+
 plugins {
     base
     // this is necessary to avoid the plugins to be loaded multiple times
@@ -14,6 +17,14 @@ plugins {
 
 allprojects {
     apply(plugin = "org.jlleitschuh.gradle.ktlint")
+}
+
+// Kotlin 2.4.21 uses webpack 5.108.1, which leaves a bare `import.meta` in the bundle. Browsers then refuse to load the
+// web client. Remove this once Kotlin ships with a fixed version (5.114.4 works).
+plugins.withType<WasmNodeJsRootPlugin> {
+    the<WasmNodeJsRootExtension>().versions.webpack.version =
+        libs.versions.webpack
+            .get()
 }
 
 // The unified arc42 document is generated from the numbered chapter files.
